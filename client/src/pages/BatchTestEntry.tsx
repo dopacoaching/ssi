@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -8,6 +8,7 @@ import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
 import { blockEnterSubmit } from '../utils/forms';
+import { parseScoreSheet, normaliseId } from '../utils/scoreSheetImport';
 import BatchCEEntryTab from './BatchCEEntryTab';
 
 type Tab = 'tests' | 'attendance-notes';
@@ -20,6 +21,17 @@ const TABS: { key: Tab; label: string }[] = [
 // matching); Weekly entry shows the full word "Mathematics" instead — see the
 // isWeekly effect below that keeps `subject` in sync when the toggle flips.
 const SUBJECTS_BASE = ['Physics', 'Chemistry', 'Math', 'Biology', 'Language 1', 'Language 2', 'Psychology', 'Computer Science'];
+// Why a mark was filled in by the sheet upload (shown next to the input).
+type ImportFlag = 'sheet' | 'clamped' | 'absent';
+interface ImportSummary {
+  fileName: string;
+  matched: number;
+  absent: number;   // batch students not in the sheet -> given 0
+  clamped: number;  // negative totals saved as 0
+  ignored: number;  // sheet rows from other batches / unknown ids
+  problems: string[];
+}
+
 const inputCls = 'border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
 
 export default function BatchTestEntry() {
@@ -40,6 +52,10 @@ export default function BatchTestEntry() {
   const [year, setYear]               = useState(new Date().getFullYear().toString());
   const [entries, setEntries]         = useState<BulkEntry[]>([]);
   const [studentsLoaded, setStudentsLoaded] = useState(false);
+  const [importFlags, setImportFlags] = useState<Record<string, ImportFlag>>({});
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [importing, setImporting] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const visibleBatches = user?.role === 'ADMIN'
     ? batches
@@ -52,6 +68,8 @@ export default function BatchTestEntry() {
   useEffect(() => {
     setEntries([]);
     setStudentsLoaded(false);
+    setImportFlags({});
+    setImportSummary(null);
   }, [batchId, isWeekly, testType, subject, weekDate, month, year]);
 
   // Monthly tests have no Chapter field and are always pooled as "General MCQ"
@@ -98,6 +116,45 @@ export default function BatchTestEntry() {
     setEntries(prev => prev.map(e => ({ ...e, marks: val })));
   }
 
+  // Fill the grid from an uploaded score sheet. Students are matched by
+  // CANDIDATE ID == Reg No.; rows for students outside this batch are ignored,
+  // batch students missing from the sheet get 0, negative totals become 0.
+  async function handleSheetUpload(ev: React.ChangeEvent<HTMLInputElement>) {
+    const file = ev.target.files?.[0];
+    ev.target.value = ''; // allow re-uploading the same file
+    if (!file) return;
+    setImporting(true);
+    try {
+      const { rows, problems } = await parseScoreSheet(file);
+      const flags: Record<string, ImportFlag> = {};
+      const used = new Set<string>();
+      let matched = 0, absent = 0, clamped = 0;
+      const next = entries.map(e => {
+        const s = studentMap[e.studentId];
+        const key = normaliseId(s?.regNumber);
+        const row = key ? rows.get(key) : undefined;
+        if (!row) { absent++; flags[e.studentId] = 'absent'; return { ...e, marks: '0' }; }
+        used.add(key);
+        matched++;
+        if (row.total < 0) { clamped++; flags[e.studentId] = 'clamped'; return { ...e, marks: '0' }; }
+        flags[e.studentId] = 'sheet';
+        return { ...e, marks: String(row.total) };
+      });
+      if (matched === 0) {
+        toast.error('No student in this batch matched a CANDIDATE ID in the sheet; nothing was filled');
+        return;
+      }
+      setEntries(next);
+      setImportFlags(flags);
+      setImportSummary({ fileName: file.name, matched, absent, clamped, ignored: rows.size - used.size, problems });
+      toast.success(`Filled ${matched} mark(s) from ${file.name}. Review and click Save.`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not read the file');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   function isFormValid() {
     if (!batchId || !subject || !maxMarks || Number(maxMarks) <= 0) return false;
     if (isWeekly && !weekDate) return false;
@@ -109,6 +166,11 @@ export default function BatchTestEntry() {
     e.preventDefault();
     const validEntries = entries.filter(e => e.marks.trim() !== '' && isFinite(Number(e.marks)) && Number(e.marks) >= 0);
     if (validEntries.length === 0) { toast.error('Enter at least one mark'); return; }
+    const over = validEntries.filter(e => Number(e.marks) > Number(maxMarks));
+    if (over.length) {
+      toast.error(`${over.length} mark(s) are above Max Marks (${maxMarks}). Fix them or raise Max Marks.`);
+      return;
+    }
 
     try {
       const result = await bulkAdd(batchId, {
@@ -124,6 +186,8 @@ export default function BatchTestEntry() {
       });
       toast.success(`${result.created} test(s) saved${result.skipped ? `, ${result.skipped} skipped (duplicate)` : ''}`);
       setEntries(prev => prev.map(e => ({ ...e, marks: '' })));
+      setImportFlags({});
+      setImportSummary(null);
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to save tests');
     }
@@ -254,12 +318,34 @@ export default function BatchTestEntry() {
               <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-gray-700">
                 <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">{entries.length} Students</p>
                 <div className="flex items-center gap-2">
+                  <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden onChange={handleSheetUpload} />
+                  <button type="button" onClick={() => fileRef.current?.click()} disabled={importing}
+                    className="border border-indigo-200 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-60">
+                    {importing ? 'Reading…' : 'Upload .xlsx'}
+                  </button>
                   <span className="text-xs text-gray-400 dark:text-gray-500">Fill all:</span>
                   <input type="number" step="any" min="0" max={Number(maxMarks)} placeholder="marks"
                     onChange={e => fillAll(e.target.value)}
                     className="w-20 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400" />
                 </div>
               </div>
+              {importSummary && (
+                <div className="px-5 py-3 border-b border-gray-100 dark:border-gray-700 bg-indigo-50/50 dark:bg-indigo-900/10 text-xs text-gray-600 dark:text-gray-300 space-y-1">
+                  <p>
+                    From <span className="font-medium">{importSummary.fileName}</span> (Total column):{' '}
+                    <span className="font-medium">{importSummary.matched}</span> matched
+                    {importSummary.absent > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.absent}</span> not in sheet (set to 0)</>}
+                    {importSummary.clamped > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.clamped}</span> negative total(s) saved as 0</>}
+                    {importSummary.ignored > 0 && <>, {importSummary.ignored} row(s) from other batches ignored</>}.
+                    {' '}Nothing is saved until you click Save.
+                  </p>
+                  {importSummary.problems.length > 0 && (
+                    <ul className="list-disc pl-5 text-red-600 dark:text-red-400">
+                      {importSummary.problems.map(p => <li key={p}>{p}</li>)}
+                    </ul>
+                  )}
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 dark:bg-gray-700/50 border-b border-gray-100 dark:border-gray-700">
@@ -275,14 +361,22 @@ export default function BatchTestEntry() {
                       return (
                         <tr key={e.studentId} className="hover:bg-gray-50 dark:hover:bg-gray-700/30">
                           <td className="px-4 py-2.5 font-mono text-xs text-gray-400 dark:text-gray-500">{s?.regNumber}</td>
-                          <td className="px-4 py-2.5 font-medium text-gray-800 dark:text-gray-100">{s?.fullName}</td>
+                          <td className="px-4 py-2.5 font-medium text-gray-800 dark:text-gray-100">
+                            {s?.fullName}
+                            {importFlags[e.studentId] === 'absent' && (
+                              <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">not in sheet</span>
+                            )}
+                            {importFlags[e.studentId] === 'clamped' && (
+                              <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">negative → 0</span>
+                            )}
+                          </td>
                           <td className="px-4 py-2.5 text-right">
                             <input
                               type="number" step="any" min="0" max={Number(maxMarks)}
                               value={e.marks}
                               onChange={ev => setMark(e.studentId, ev.target.value)}
                               placeholder="—"
-                              className="w-24 text-right border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                              className={`w-24 text-right border ${Number(e.marks) > Number(maxMarks) ? 'border-red-400 dark:border-red-500' : 'border-gray-200 dark:border-gray-600'} dark:bg-gray-700 dark:text-gray-100 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400`}
                             />
                           </td>
                         </tr>
