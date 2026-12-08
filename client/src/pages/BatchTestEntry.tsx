@@ -7,7 +7,7 @@ import { useBatches } from '../hooks/useBatches';
 import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
-import BatchCEEntryTab from './BatchCEEntryTab';
+import BatchCEEntryTab, { WorkingDaysChange } from './BatchCEEntryTab';
 
 type Tab = 'tests' | 'attendance' | 'notes';
 const TABS: { key: Tab; label: string }[] = [
@@ -29,6 +29,7 @@ export default function BatchTestEntry() {
   const { submitting, bulkAdd } = useBatchTests();
 
   const [tab, setTab]                 = useState<Tab>('tests');
+  const [wdChange, setWdChange]       = useState<WorkingDaysChange | null>(null);
   const [batchId, setBatchId]         = useState('');
   const [isWeekly, setIsWeekly]       = useState(true);
   const [testType, setTestType]       = useState('Theory');
@@ -154,8 +155,8 @@ export default function BatchTestEntry() {
         </div>
 
         {/* Tabs stay mounted (hidden) so switching doesn't discard unsaved entries. */}
-        <div hidden={tab !== 'attendance'}><BatchCEEntryTab kind="attendance" batches={visibleBatches} /></div>
-        <div hidden={tab !== 'notes'}><BatchCEEntryTab kind="notes" batches={visibleBatches} /></div>
+        <div hidden={tab !== 'attendance'}><BatchCEEntryTab kind="attendance" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
+        <div hidden={tab !== 'notes'}><BatchCEEntryTab kind="notes" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
 
         <form onSubmit={handleSubmit} className="space-y-4" hidden={tab !== 'tests'}>
           {/* Config card */}

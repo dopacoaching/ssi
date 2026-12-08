@@ -95,5 +95,11 @@ export function useBatchCE() {
     } finally { setSubmitting(false); }
   }, []);
 
-  return { submitting, fetchMonth, bulkSave };
+  // Same endpoint as the Students page's Batch Working Days form.
+  const setWorkingDays = useCallback(async (batchId: string, month: number, year: number, workingDays: number) => {
+    const { data } = await api.post(`/admin/batches/${batchId}/working-days`, { month, year, workingDays });
+    return data.data as { workingDays: number };
+  }, []);
+
+  return { submitting, fetchMonth, bulkSave, setWorkingDays };
 }

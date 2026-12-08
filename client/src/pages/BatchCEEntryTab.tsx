@@ -18,16 +18,21 @@ const cellInputCls = 'border border-gray-200 dark:border-gray-600 dark:bg-gray-7
 // leaveDays is kept as a raw string while editing so "1.5" isn't mangled mid-typing.
 interface Row { studentId: string; leaveDays: string; hasMedCert: boolean; notesStatus: NotesStatus | ''; hasRecord: boolean }
 
+export interface WorkingDaysChange { batchId: string; month: number; year: number; workingDays: number }
+
 interface Props {
   kind: BatchCEKind;
   batches: { id: string; name: string }[];
+  // Lets the Attendance and Notes tabs see working days the other one set.
+  lastWorkingDaysChange: WorkingDaysChange | null;
+  onWorkingDaysChange: (change: WorkingDaysChange) => void;
 }
 
-export default function BatchCEEntryTab({ kind, batches }: Props) {
+export default function BatchCEEntryTab({ kind, batches, lastWorkingDaysChange, onWorkingDaysChange }: Props) {
   const isAttendance = kind === 'attendance';
   const now = new Date();
   const { students, fetchByBatch } = useStudents();
-  const { submitting, fetchMonth, bulkSave } = useBatchCE();
+  const { submitting, fetchMonth, bulkSave, setWorkingDays: saveWorkingDays } = useBatchCE();
 
   const [batchId, setBatchId] = useState('');
   const [month, setMonth]     = useState(String(now.getMonth() + 1));
@@ -37,10 +42,20 @@ export default function BatchCEEntryTab({ kind, batches }: Props) {
   const [loading, setLoading] = useState(false);
   const [workingDays, setWorkingDays] = useState<number | null>(null);
   const [isLocked, setIsLocked] = useState(false);
+  const [wdInput, setWdInput]   = useState('');
+  const [savingWd, setSavingWd] = useState(false);
 
   useEffect(() => { setRows([]); setLoaded(false); }, [batchId, month, year]);
 
   const m = Number(month), y = Number(year);
+
+  useEffect(() => {
+    const c = lastWorkingDaysChange;
+    if (c && loaded && c.batchId === batchId && c.month === m && c.year === y) {
+      setWorkingDays(c.workingDays);
+      setWdInput(String(c.workingDays));
+    }
+  }, [lastWorkingDaysChange]);
   const isFuture = y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1);
   const canLoad = !!batchId && Number.isInteger(m) && m >= 1 && m <= 12 && Number.isInteger(y) && y >= 2000 && !isFuture;
 
@@ -51,6 +66,7 @@ export default function BatchCEEntryTab({ kind, batches }: Props) {
       const [list, monthData] = await Promise.all([fetchByBatch(batchId), fetchMonth(batchId, m, y)]);
       const byStudent = new Map(monthData.records.map(r => [r.studentId, r]));
       setWorkingDays(monthData.workingDays);
+      setWdInput(monthData.workingDays != null ? String(monthData.workingDays) : '');
       setIsLocked(monthData.isLocked);
       setRows(list.map(s => {
         const r = byStudent.get(s.id);
@@ -66,6 +82,23 @@ export default function BatchCEEntryTab({ kind, batches }: Props) {
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to load students');
     } finally { setLoading(false); }
+  }
+
+  const wdValue = Number(wdInput);
+  const wdValid = wdInput.trim() !== '' && Number.isInteger(wdValue) && wdValue >= 1;
+  const wdChanged = wdValid && wdValue !== workingDays;
+
+  async function handleSetWorkingDays() {
+    if (!wdChanged || savingWd) return;
+    setSavingWd(true);
+    try {
+      await saveWorkingDays(batchId, m, y, wdValue);
+      setWorkingDays(wdValue);
+      onWorkingDaysChange({ batchId, month: m, year: y, workingDays: wdValue });
+      toast.success(`Working days for ${MONTHS[m]} ${y} set to ${wdValue}`);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to save working days');
+    } finally { setSavingWd(false); }
   }
 
   function update(studentId: string, patch: Partial<Row>) {
@@ -147,9 +180,32 @@ export default function BatchCEEntryTab({ kind, batches }: Props) {
         </button>
       </div>
 
+      {loaded && !isLocked && (
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5">
+          <label htmlFor={`wd-${kind}`} className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5 font-medium">
+            Total working days — {MONTHS[m]} {y}
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input id={`wd-${kind}`} type="number" min="1" step="1" placeholder="e.g. 24"
+              value={wdInput} onChange={e => setWdInput(e.target.value)}
+              // Enter must not fall through to the outer form and trigger Save.
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleSetWorkingDays(); } }}
+              className={`${inputCls} w-28`} />
+            <button type="button" onClick={handleSetWorkingDays} disabled={!wdChanged || savingWd}
+              className="bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-700 px-4 py-2.5 rounded-xl text-sm font-medium hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-50 transition-colors">
+              {savingWd ? 'Saving…' : workingDays == null ? 'Set' : 'Update'}
+            </button>
+            <span className="text-xs text-gray-400 dark:text-gray-500">Shared by the whole batch for this month.</span>
+          </div>
+          {wdInput.trim() !== '' && !wdValid && (
+            <p className="text-xs text-red-500 mt-1.5">Working days must be a whole number of 1 or more.</p>
+          )}
+        </div>
+      )}
+
       {noWorkingDays && (
         <p className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl px-4 py-3">
-          No working days set for {MONTHS[m]} {y} in this batch yet. Set them on the Students page (Batch Working Days) first.
+          No working days set for {MONTHS[m]} {y} in this batch yet. Enter the total working days above to start.
         </p>
       )}
       {isLocked && (
