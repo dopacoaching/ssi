@@ -58,7 +58,7 @@ export default function Sidebar({ onClose }: Props) {
                 <path d="M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/>
                 <polyline points="17 3 21 7 12 16 8 17 9 13 18 3"/>
               </svg>
-              Batch Test Entry
+              Batch Entry
             </NavLink>
           )}
           <NavLink to="/analytics" className={link} onClick={onClose}>
