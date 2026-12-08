@@ -8,7 +8,7 @@ import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
 import { blockEnterSubmit } from '../utils/forms';
-import { parseScoreSheet, normaliseId } from '../utils/scoreSheetImport';
+import { parseScoreSheet, normaliseId, SheetError } from '../utils/scoreSheetImport';
 import BatchCEEntryTab from './BatchCEEntryTab';
 
 type Tab = 'tests' | 'attendance-notes';
@@ -22,14 +22,15 @@ const TABS: { key: Tab; label: string }[] = [
 // isWeekly effect below that keeps `subject` in sync when the toggle flips.
 const SUBJECTS_BASE = ['Physics', 'Chemistry', 'Math', 'Biology', 'Language 1', 'Language 2', 'Psychology', 'Computer Science'];
 // Why a mark was filled in by the sheet upload (shown next to the input).
-type ImportFlag = 'sheet' | 'clamped' | 'absent';
+type ImportFlag = 'sheet' | 'clamped' | 'absent' | 'error';
 interface ImportSummary {
   fileName: string;
   matched: number;
   absent: number;   // batch students not in the sheet -> given 0
   clamped: number;  // negative totals saved as 0
-  ignored: number;  // sheet rows from other batches / unknown ids
-  problems: string[];
+  ignored: number;  // clean sheet rows from other batches / unknown ids
+  batchErrors: (SheetError & { studentName: string })[]; // rows with errors for students of this batch: left blank
+  otherErrors: SheetError[]; // rows with errors that match no student of this batch
 }
 
 const inputCls = 'border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
@@ -119,19 +120,32 @@ export default function BatchTestEntry() {
   // Fill the grid from an uploaded score sheet. Students are matched by
   // CANDIDATE ID == Reg No.; rows for students outside this batch are ignored,
   // batch students missing from the sheet get 0, negative totals become 0.
+  // Rows with errors (red cells, bad Total) are not imported: those students
+  // stay blank and are listed so the teacher can enter them by hand.
   async function handleSheetUpload(ev: React.ChangeEvent<HTMLInputElement>) {
     const file = ev.target.files?.[0];
     ev.target.value = ''; // allow re-uploading the same file
     if (!file) return;
     setImporting(true);
     try {
-      const { rows, problems } = await parseScoreSheet(file);
+      const { rows, errors } = await parseScoreSheet(file);
+      const errorsById = new Map<string, SheetError>();
+      for (const er of errors) if (er.candidateId && !errorsById.has(er.candidateId)) errorsById.set(er.candidateId, er);
       const flags: Record<string, ImportFlag> = {};
       const used = new Set<string>();
+      const usedErrors = new Set<SheetError>();
+      const batchErrors: ImportSummary['batchErrors'] = [];
       let matched = 0, absent = 0, clamped = 0;
       const next = entries.map(e => {
         const s = studentMap[e.studentId];
         const key = normaliseId(s?.regNumber);
+        const er = key ? errorsById.get(key) : undefined;
+        if (er) {
+          usedErrors.add(er);
+          batchErrors.push({ ...er, studentName: s?.fullName || '' });
+          flags[e.studentId] = 'error';
+          return { ...e, marks: '' };
+        }
         const row = key ? rows.get(key) : undefined;
         if (!row) { absent++; flags[e.studentId] = 'absent'; return { ...e, marks: '0' }; }
         used.add(key);
@@ -140,13 +154,15 @@ export default function BatchTestEntry() {
         flags[e.studentId] = 'sheet';
         return { ...e, marks: String(row.total) };
       });
-      if (matched === 0) {
+      if (matched === 0 && batchErrors.length === 0) {
         toast.error('No student in this batch matched a CANDIDATE ID in the sheet; nothing was filled');
         return;
       }
       setEntries(next);
       setImportFlags(flags);
-      setImportSummary({ fileName: file.name, matched, absent, clamped, ignored: rows.size - used.size, problems });
+      const otherErrors = errors.filter(er => !usedErrors.has(er));
+      setImportSummary({ fileName: file.name, matched, absent, clamped, ignored: rows.size - used.size, batchErrors, otherErrors });
+      if (batchErrors.length) toast.error(`${batchErrors.length} student(s) have errors in the sheet and were left blank. Check the list before saving.`);
       toast.success(`Filled ${matched} mark(s) from ${file.name}. Review and click Save.`);
     } catch (err: any) {
       toast.error(err?.message || 'Could not read the file');
@@ -336,13 +352,36 @@ export default function BatchTestEntry() {
                     <span className="font-medium">{importSummary.matched}</span> matched
                     {importSummary.absent > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.absent}</span> not in sheet (set to 0)</>}
                     {importSummary.clamped > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.clamped}</span> negative total(s) saved as 0</>}
+                    {importSummary.batchErrors.length > 0 && <>, <span className="font-medium text-red-600 dark:text-red-400">{importSummary.batchErrors.length}</span> left blank (error in sheet)</>}
                     {importSummary.ignored > 0 && <>, {importSummary.ignored} row(s) from other batches ignored</>}.
                     {' '}Nothing is saved until you click Save.
                   </p>
-                  {importSummary.problems.length > 0 && (
-                    <ul className="list-disc pl-5 text-red-600 dark:text-red-400">
-                      {importSummary.problems.map(p => <li key={p}>{p}</li>)}
-                    </ul>
+                  {importSummary.batchErrors.length > 0 && (
+                    <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-red-700 dark:text-red-300">
+                      <p className="font-medium">Not imported because of errors in the sheet. Enter these marks by hand, or they won't be saved:</p>
+                      <ul className="list-disc pl-5 mt-1 space-y-0.5">
+                        {importSummary.batchErrors.map(er => (
+                          <li key={`${er.row}-${er.candidateId}`}>
+                            Row {er.row}: {er.studentName || er.name} ({er.candidateId}): {er.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {importSummary.otherErrors.length > 0 && (
+                    <details className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-amber-800 dark:text-amber-300">
+                      <summary className="cursor-pointer font-medium">
+                        {importSummary.otherErrors.length} other row(s) with errors didn't match any student in this batch
+                        {importSummary.absent > 0 && ' (if the CANDIDATE ID itself is wrong, the student may be one of those marked "not in sheet")'}
+                      </summary>
+                      <ul className="list-disc pl-5 mt-1 space-y-0.5">
+                        {importSummary.otherErrors.map(er => (
+                          <li key={`${er.row}-${er.candidateId}`}>
+                            Row {er.row}: {er.name || 'no name'}{er.candidateId ? ` (${er.candidateId})` : ''}: {er.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                 </div>
               )}
@@ -365,6 +404,9 @@ export default function BatchTestEntry() {
                             {s?.fullName}
                             {importFlags[e.studentId] === 'absent' && (
                               <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">not in sheet</span>
+                            )}
+                            {importFlags[e.studentId] === 'error' && (
+                              <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">error in sheet</span>
                             )}
                             {importFlags[e.studentId] === 'clamped' && (
                               <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">negative → 0</span>
@@ -390,6 +432,14 @@ export default function BatchTestEntry() {
                   className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 transition-colors">
                   {submitting ? 'Saving…' : `Save ${entries.filter(e => e.marks !== '').length} Results`}
                 </button>
+                {(() => {
+                  const pending = entries.filter(e => importFlags[e.studentId] === 'error' && e.marks.trim() === '').length;
+                  return pending > 0 && (
+                    <span className="ml-3 text-xs text-red-600 dark:text-red-400">
+                      {pending} student(s) with sheet errors are still blank and won't be saved.
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           )}
