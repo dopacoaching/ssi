@@ -19,13 +19,15 @@ export function useStudents() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchByBatch = useCallback(async (batchId: string) => {
+  const fetchByBatch = useCallback(async (batchId: string): Promise<Student[]> => {
     setLoading(true); setError(null);
     try {
       const { data } = await api.get(`/batches/${batchId}/students`);
       setStudents(data.data);
+      return data.data as Student[];
     } catch (e: any) {
       setError(e.response?.data?.message || 'Failed to load students');
+      return [];
     } finally { setLoading(false); }
   }, []);
 

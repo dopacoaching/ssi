@@ -62,3 +62,38 @@ export function useCE(studentId: string) {
 
   return { records, loading, error, fetch, upsert, remove };
 }
+
+export type NotesStatus = 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
+export type BatchCEKind = 'attendance' | 'notes';
+
+export interface BatchCEMonth {
+  workingDays: number | null;
+  isLocked: boolean;
+  records: { studentId: string; leaveDays: number; hasMedCert: boolean; notesStatus: NotesStatus }[];
+}
+
+export type BatchCEEntry =
+  | { studentId: string; leaveDays: number; hasMedCert: boolean }
+  | { studentId: string; notesStatus: NotesStatus };
+
+export function useBatchCE() {
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchMonth = useCallback(async (batchId: string, month: number, year: number) => {
+    const { data } = await api.get(`/batches/${batchId}/ce`, { params: { month, year } });
+    return data.data as BatchCEMonth;
+  }, []);
+
+  const bulkSave = useCallback(async (
+    batchId: string,
+    payload: { kind: BatchCEKind; month: number; year: number; entries: BatchCEEntry[] },
+  ): Promise<{ created: number; updated: number; skipped: number }> => {
+    setSubmitting(true);
+    try {
+      const { data } = await api.post(`/batches/${batchId}/ce/bulk`, payload);
+      return data.data;
+    } finally { setSubmitting(false); }
+  }, []);
+
+  return { submitting, fetchMonth, bulkSave };
+}

@@ -7,6 +7,14 @@ import { useBatches } from '../hooks/useBatches';
 import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
+import BatchCEEntryTab from './BatchCEEntryTab';
+
+type Tab = 'tests' | 'attendance' | 'notes';
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'tests',      label: 'Tests' },
+  { key: 'attendance', label: 'Attendance' },
+  { key: 'notes',      label: 'Notes' },
+];
 
 // 'Math' is the base/canonical subject name (used for Monthly entry and CE
 // matching); Weekly entry shows the full word "Mathematics" instead — see the
@@ -20,6 +28,7 @@ export default function BatchTestEntry() {
   const { students, fetchByBatch } = useStudents();
   const { submitting, bulkAdd } = useBatchTests();
 
+  const [tab, setTab]                 = useState<Tab>('tests');
   const [batchId, setBatchId]         = useState('');
   const [isWeekly, setIsWeekly]       = useState(true);
   const [testType, setTestType]       = useState('Theory');
@@ -127,11 +136,28 @@ export default function BatchTestEntry() {
       <div className="max-w-3xl mx-auto">
         <div className="mb-5">
           <Link to="/" className="text-sm text-indigo-500 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 font-medium">← Dashboard</Link>
-          <h2 className="text-xl font-bold text-gray-800 dark:text-gray-100 mt-2">Batch Test Entry</h2>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Enter marks for an entire batch at once</p>
+          <h2 className="text-xl font-bold text-gray-800 dark:text-gray-100 mt-2">Batch Entry</h2>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Enter test marks, attendance or notes for an entire batch at once</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <div role="tablist" className="flex gap-1 mb-4 p-1 bg-gray-100 dark:bg-gray-800 rounded-xl w-fit">
+          {TABS.map(t => (
+            <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                tab === t.key
+                  ? 'bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-300 shadow-sm'
+                  : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+              }`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Tabs stay mounted (hidden) so switching doesn't discard unsaved entries. */}
+        <div hidden={tab !== 'attendance'}><BatchCEEntryTab kind="attendance" batches={visibleBatches} /></div>
+        <div hidden={tab !== 'notes'}><BatchCEEntryTab kind="notes" batches={visibleBatches} /></div>
+
+        <form onSubmit={handleSubmit} className="space-y-4" hidden={tab !== 'tests'}>
           {/* Config card */}
           <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4">
             <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">Test Configuration</p>
