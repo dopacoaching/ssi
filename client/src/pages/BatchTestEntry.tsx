@@ -7,6 +7,7 @@ import { useBatches } from '../hooks/useBatches';
 import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
+import { blockEnterSubmit } from '../utils/forms';
 import BatchCEEntryTab, { WorkingDaysChange } from './BatchCEEntryTab';
 
 type Tab = 'tests' | 'attendance' | 'notes';
@@ -158,7 +159,7 @@ export default function BatchTestEntry() {
         <div hidden={tab !== 'attendance'}><BatchCEEntryTab kind="attendance" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
         <div hidden={tab !== 'notes'}><BatchCEEntryTab kind="notes" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
 
-        <form onSubmit={handleSubmit} className="space-y-4" hidden={tab !== 'tests'}>
+        <form onSubmit={handleSubmit} onKeyDown={blockEnterSubmit} className="space-y-4" hidden={tab !== 'tests'}>
           {/* Config card */}
           <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4">
             <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">Test Configuration</p>

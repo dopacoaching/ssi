@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import { blockEnterSubmit } from '../utils/forms';
 import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchCE, BatchCEKind, BatchCEEntry, NotesStatus } from '../hooks/useCE';
 
@@ -149,7 +150,7 @@ export default function BatchCEEntryTab({ kind, batches, lastWorkingDaysChange, 
   const newCount = filledRows.filter(r => !r.hasRecord).length;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} onKeyDown={blockEnterSubmit} className="space-y-4">
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4">
         <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
           {isAttendance ? 'Attendance' : 'Notes'} — Month
