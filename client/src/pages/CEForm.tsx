@@ -20,7 +20,7 @@ function blankForm(month: number, year: number) {
   return {
     month: month.toString(), year: year.toString(),
     leaveDays: '',
-    hasMedCert: false,
+    medCertDays: '',
     notesStatus: 'COMPLETE' as 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE',
   };
 }
@@ -29,7 +29,7 @@ function recordToForm(r: CERecord) {
   return {
     month: r.month.toString(), year: r.year.toString(),
     leaveDays: r.leaveDays.toString(),
-    hasMedCert: r.hasMedCert,
+    medCertDays: r.medCertDays ? r.medCertDays.toString() : '',
     notesStatus: r.notesStatus,
   };
 }
@@ -99,12 +99,21 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
       toast.error(`Leave days cannot exceed the ${workingDays} working days`);
       return;
     }
+    const med = form.medCertDays.trim() === '' ? 0 : Number(form.medCertDays);
+    if (!Number.isFinite(med) || med < 0) {
+      toast.error('Medical certificate days must be a number of 0 or more');
+      return;
+    }
+    if (med > leave) {
+      toast.error('Medical certificate days cannot exceed the leave days');
+      return;
+    }
     setSaving(true);
     try {
       await upsert({
         month: m, year: y,
         leaveDays: leave,
-        hasMedCert: form.hasMedCert,
+        medCertDays: med,
         notesStatus: form.notesStatus,
       });
       toast.success('Attendance & Notes updated');
@@ -162,13 +171,16 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
           <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">Leave days taken</label>
           <input type="number" required min={0} max={workingDays ?? undefined} step="any" value={form.leaveDays} disabled={isLocked || workingDays == null}
             onChange={(e) => set('leaveDays', e.target.value)} className={inputCls} placeholder="e.g. 0, 1, 1.5, 2…" />
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">1 mark lost per leave day (half-day = ½ mark), down to 0. Medical certificate keeps full attendance.</p>
         </div>
 
-        <div className="flex items-center gap-2 pt-1">
-          <input type="checkbox" id="medcert" checked={form.hasMedCert} disabled={isLocked}
-            onChange={(e) => set('hasMedCert', e.target.checked)} className="w-4 h-4 rounded border-gray-300 dark:border-gray-600 dark:bg-gray-700 text-indigo-600 focus:ring-indigo-500 disabled:opacity-60" />
-          <label htmlFor="medcert" className="text-xs text-gray-600 dark:text-gray-400">Has Medical Certificate (full attendance, no marks lost)</label>
+        <div>
+          <label htmlFor="medcert" className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">Of which with medical certificate (days)</label>
+          <input id="medcert" type="number" min={0} max={form.leaveDays !== '' ? Number(form.leaveDays) : undefined} step="any"
+            value={form.medCertDays} disabled={isLocked || workingDays == null}
+            onChange={(e) => set('medCertDays', e.target.value)} className={inputCls} placeholder="0" />
+          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+            1 mark lost per leave day without a medical certificate (half-day = ½ mark), down to 0. Certified days cost no marks.
+          </p>
         </div>
 
         <div>

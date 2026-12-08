@@ -2,7 +2,7 @@ const testModel = require("../models/testModel");
 const studentModel = require("../models/studentModel");
 const ceModel = require("../models/ceModel");
 const { WeeklyTest, MonthlyTest, BatchApproval, Student } = require("../models/schemas");
-const { computeCE } = require("../utils/ceScoring");
+const { computeCE, resolveMedCertDays } = require("../utils/ceScoring");
 const {
   ok,
   created,
@@ -129,6 +129,7 @@ async function syncCEForMonth(studentId, month, year) {
     workingDays: existing ? existing.workingDays : 0,
     leaveDays: existing ? existing.leaveDays : 0,
     hasMedCert: existing ? existing.hasMedCert : false,
+    medCertDays: existing ? resolveMedCertDays(existing) : 0,
     notesStatus: existing ? existing.notesStatus : "INCOMPLETE",
   };
 

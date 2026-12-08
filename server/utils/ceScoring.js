@@ -22,17 +22,26 @@ function computeMCQScore(mcqPct) {
   return 1.0;
 }
 
-// Attendance (max 3) is graded on the number of leave days taken in the month:
-// one mark lost per leave day, floored at 0. Half-days are allowed, so leaveDays
-// can be fractional (e.g. 1.5 → 1.5 marks). A medical certificate exempts the
-// student entirely — they keep full attendance.
-//   medical cert → 3 | 0 leaves → 3 | 1 → 2 | 1.5 → 1.5 | 2 → 1 | 3+ → 0
-function computeAttendanceScore(leaveDays, hasMedCert) {
-  if (hasMedCert) return 3.0;
-  const days = Number(leaveDays) || 0;
-  if (days <= 0) return 3.0;
+// How many of a record's leave days are covered by a medical certificate.
+// Records saved before medCertDays existed only have the yes/no hasMedCert flag,
+// which meant "every leave day is excused" — so treat those as fully certified.
+// Always clamped to 0..leaveDays.
+function resolveMedCertDays({ leaveDays, medCertDays, hasMedCert }) {
+  const leave = Math.max(0, Number(leaveDays) || 0);
+  if (medCertDays != null) return Math.min(Math.max(0, Number(medCertDays) || 0), leave);
+  return hasMedCert ? leave : 0;
+}
+
+// Attendance (max 3) is graded on leave days NOT covered by a medical
+// certificate: one mark lost per uncertified leave day, floored at 0. Half-days
+// are allowed, so both counts can be fractional.
+//   0 uncertified → 3 | 1 → 2 | 1.5 → 1.5 | 2 → 1 | 3+ → 0
+//   e.g. 4 leave days, 2 with a certificate → 2 uncertified → 1 mark
+function computeAttendanceScore(leaveDays, medCertDays = 0) {
+  const uncertified = Math.max(0, (Number(leaveDays) || 0) - (Number(medCertDays) || 0));
+  if (uncertified <= 0) return 3.0;
   // Round to 2dp to shed binary-float noise (e.g. 3 - 0.7 = 2.2999999…).
-  return Math.max(0, Math.round((3 - days) * 100) / 100);
+  return Math.max(0, Math.round((3 - uncertified) * 100) / 100);
 }
 
 function computeNotesScore(notesStatus) {
@@ -44,10 +53,10 @@ function computeNotesScore(notesStatus) {
 function computeCE(data) {
   const theoryScore = computeTheoryScore(data);
   const mcqScore    = data.mcqMax > 0 ? computeMCQScore(data.mcqPct) : 0;
-  const attendScore = computeAttendanceScore(data.leaveDays, data.hasMedCert);
+  const attendScore = computeAttendanceScore(data.leaveDays, resolveMedCertDays(data));
   const notesScore  = computeNotesScore(data.notesStatus);
   const totalCE     = theoryScore + mcqScore + attendScore + notesScore;
   return { theoryScore, mcqScore, attendScore, notesScore, totalCE };
 }
 
-module.exports = { computeCE };
+module.exports = { computeCE, resolveMedCertDays, computeAttendanceScore };

@@ -32,7 +32,7 @@ export interface CERow {
   psychologyMarks: number;     psychologyMax: number;
   computerScienceMarks: number; computerScienceMax: number;
   mcqPct: number; attendancePct: number;
-  hasMedCert: boolean; notesStatus: string;
+  medCertDays: number; notesStatus: string;
   theoryScore: number; mcqScore: number;
   attendScore: number; notesScore: number; totalCE: number;
   createdAt: string;
@@ -320,7 +320,7 @@ export function exportCEExcel(records: CERow[], studentName: string) {
     'Computer Sci':   r.computerScienceMax > 0 ? `${r.computerScienceMarks}/${r.computerScienceMax}` : '—',
     'MCQ %':           parseFloat(r.mcqPct.toFixed(1)),
     'Attendance %': r.attendancePct,
-    'Med. Cert':    r.hasMedCert ? 'Yes' : 'No',
+    'Med. Cert Days': r.medCertDays,
     'Notes Status': r.notesStatus,
     'Date Added':   new Date(r.createdAt).toLocaleDateString(),
   }));

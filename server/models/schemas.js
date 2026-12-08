@@ -377,7 +377,8 @@ const ceRecordSchema = new Schema({
   attendancePct:        { type: Number, required: true },
   workingDays:          { type: Number, default: 0 },
   leaveDays:            { type: Number, default: 0 },
-  hasMedCert:           { type: Boolean, default: false },
+  hasMedCert:           { type: Boolean, default: false },  // derived: medCertDays > 0 (legacy records: only this flag)
+  medCertDays:          { type: Number },                   // leave days covered by a medical certificate; absent on legacy records
   notesStatus:          { type: String, enum: NOTES_STATUSES, required: true },
   theoryScore:          { type: Number, required: true },
   mcqScore:             { type: Number, required: true },
