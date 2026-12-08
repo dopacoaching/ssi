@@ -54,7 +54,7 @@ async function updateCatalogSettings(req, res) {
   const changes = Object.keys(data)
     .filter((f) => JSON.stringify(data[f]) !== JSON.stringify(existing[f]))
     .map((f) => `${f} updated (${existing[f].length} -> ${data[f].length} entries)`);
-  logAudit(req, 'UPDATE', 'Campus', id,
+  await logAudit(req, 'UPDATE', 'Campus', id,
     `Updated catalog settings for campus "${existing.name}": ${changes.join(', ') || 'no changes'}`);
   return ok(res, updated);
 }

@@ -62,7 +62,7 @@ export function printLabelSheet(labels: LabelItem[], opts: { startAt?: number } 
   });
 
   const campus = (isLatin1(labels[0].campusCode) && labels[0].campusCode) || 'library';
-  const date = new Date().toISOString().slice(0, 10);
+  const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   doc.save(`labels-${campus}-${date}.pdf`);
 }
 

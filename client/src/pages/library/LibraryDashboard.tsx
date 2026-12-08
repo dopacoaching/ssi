@@ -62,7 +62,7 @@ export default function LibraryDashboard() {
   const reqId = useRef(0);
   const load = useCallback(async () => {
     const mine = ++reqId.current;   // ignore stale responses when the campus changes quickly
-    setDashError('');
+    setDashError(''); setDash(null);
     try {
       const d = await fetchDashboard(isAdmin && campusId ? campusId : undefined);
       if (mine === reqId.current) setDash(d);

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
@@ -71,11 +71,11 @@ export default function Students() {
 
     setTransferring(true);
     try {
-      await api.post('/admin/batches/transfer', {
+      const res = await api.post('/admin/batches/transfer', {
         studentIds: selectedStudents,
         targetBatchId: transferTargetBatch,
       });
-      toast.success(`${selectedStudents.length} students transferred successfully!`);
+      toast.success(res.data?.message || 'Students transferred');
       setSelectedStudents([]);
       setTransferTargetBatch('');
       if (selectedBatch) {
@@ -88,9 +88,15 @@ export default function Students() {
     }
   }
 
+  // Responses for a batch that's no longer selected are dropped, so the lock
+  // and working-day lists always belong to the batch the buttons act on.
+  const selectedBatchRef = useRef(selectedBatch);
+  selectedBatchRef.current = selectedBatch;
+
   const fetchApprovals = useCallback(async (batchId: string) => {
     try {
       const res = await api.get(`/admin/batches/${batchId}/approvals`);
+      if (batchId !== selectedBatchRef.current) return;
       setBatchApprovals(res.data.data || []);
     } catch {
       toast.error('Failed to load batch approvals');
@@ -100,6 +106,7 @@ export default function Students() {
   const fetchWorkingDays = useCallback(async (batchId: string) => {
     try {
       const res = await api.get(`/admin/batches/${batchId}/working-days`);
+      if (batchId !== selectedBatchRef.current) return;
       setWorkingDaysList(res.data.data || []);
     } catch {
       toast.error('Failed to load working days');
@@ -166,7 +173,7 @@ export default function Students() {
   useEffect(() => { if (selectedBatch) fetchByBatch(selectedBatch).catch(() => {}); }, [selectedBatch, fetchByBatch]);
   useEffect(() => { if (selectedBatch) fetchApprovals(selectedBatch).catch(() => {}); }, [selectedBatch, fetchApprovals]);
   useEffect(() => { if (selectedBatch) fetchWorkingDays(selectedBatch).catch(() => {}); }, [selectedBatch, fetchWorkingDays]);
-  useEffect(() => { setSelectedStudents([]); }, [selectedBatch]);
+  useEffect(() => { setSelectedStudents([]); setBatchApprovals([]); setWorkingDaysList([]); }, [selectedBatch]);
 
   function teachersForBatch(batchId: string) {
     return teachers.filter((t) => t.batchIds.includes(batchId)).map((t) => t.name);

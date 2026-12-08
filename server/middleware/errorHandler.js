@@ -61,6 +61,11 @@ function classifyError(err) {
 function errorHandler(err, req, res, next) {
   console.error(err);
 
+  // Malformed JSON body: don't echo the parser's message back.
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, message: 'Invalid JSON in request body' });
+  }
+
   const classified = classifyError(err);
   if (classified) {
     return res.status(classified.status).json({ success: false, message: classified.message });

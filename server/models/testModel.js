@@ -23,8 +23,17 @@ const updateWeekly = (id, data) =>
 const deleteWeekly = (id) =>
   WeeklyTest.findByIdAndDelete(id).lean().then(normalize).then(orNotFound('Weekly test'));
 
+// Duplicate checks ignore case and treat 'Math'/'Mathematics' as one subject,
+// matching how syncCEForMonth pools them.
+const escapeRx = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function subjectMatch(subject) {
+  const lower = String(subject).trim().toLowerCase();
+  const names = lower === 'math' || lower === 'mathematics' ? ['math', 'mathematics'] : [lower];
+  return { $in: names.map((n) => new RegExp(`^\\s*${escapeRx(n)}\\s*$`, 'i')) };
+}
+
 const findWeeklyDuplicate = (studentId, subject, testType, weekDate) =>
-  WeeklyTest.findOne({ studentId, subject, testType, weekDate: new Date(weekDate) })
+  WeeklyTest.findOne({ studentId, subject: subjectMatch(subject), testType, weekDate: new Date(weekDate) })
     .lean().then(normalize);
 
 // ── Monthly ─────────────────────────────────────────────────────────────────
@@ -47,9 +56,10 @@ const deleteMonthly = (id) =>
   MonthlyTest.findByIdAndDelete(id).lean().then(normalize).then(orNotFound('Monthly test'));
 
 const findMonthlyDuplicate = (studentId, subject, testType, month, year) =>
-  MonthlyTest.findOne({ studentId, subject, testType, month, year }).lean().then(normalize);
+  MonthlyTest.findOne({ studentId, subject: subjectMatch(subject), testType, month, year }).lean().then(normalize);
 
 module.exports = {
+  subjectMatch,
   findWeeklyByStudent, findWeeklyByStudentAndMonth, createWeekly, findWeeklyDuplicate,
   findWeeklyById, updateWeekly, deleteWeekly,
   findMonthlyByStudent, findMonthlyByStudentAndMonth, createMonthly, findMonthlyDuplicate,

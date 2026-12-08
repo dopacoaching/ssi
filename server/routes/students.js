@@ -7,10 +7,11 @@ const asyncHandler = require('../middleware/asyncHandler');
 const upload = require('../middleware/upload');
 
 router.get('/batches',                   verifyToken, asyncHandler(batchCtrl.listBatches));
-router.get('/batches/:batchId/students', verifyToken, asyncHandler(ctrl.listByBatch));
-router.get('/batches/:batchId/report',   verifyToken, asyncHandler(ctrl.batchReport));
+// Rosters, batch reports and search are staff-only: a STUDENT may only see their own record.
+router.get('/batches/:batchId/students', verifyToken, requireRole('ADMIN', 'TEACHER'), asyncHandler(ctrl.listByBatch));
+router.get('/batches/:batchId/report',   verifyToken, requireRole('ADMIN', 'TEACHER'), asyncHandler(ctrl.batchReport));
 router.post('/students',                 verifyToken, requireRole('TEACHER'), asyncHandler(ctrl.create));
-router.get('/students/search',           verifyToken, asyncHandler(ctrl.search));
+router.get('/students/search',           verifyToken, requireRole('ADMIN', 'TEACHER'), asyncHandler(ctrl.search));
 router.get('/students/:id/library-dues', verifyToken, requireRole('ADMIN', 'TEACHER'), asyncHandler(clearanceCtrl.studentDues));
 router.get('/students/:id',              verifyToken, asyncHandler(ctrl.getOne));
 router.patch('/students/:id',            verifyToken, requireRole('TEACHER'), asyncHandler(ctrl.update));

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import api from '../utils/api';
 
 export interface Student {
@@ -19,16 +19,20 @@ export function useStudents() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Only the latest request may set the list: switching batch quickly must
+  // not let a slower, older response show the previous batch's students.
+  const latestReq = useRef(0);
   const fetchByBatch = useCallback(async (batchId: string): Promise<Student[]> => {
+    const req = ++latestReq.current;
     setLoading(true); setError(null);
     try {
       const { data } = await api.get(`/batches/${batchId}/students`);
-      setStudents(data.data);
+      if (req === latestReq.current) setStudents(data.data);
       return data.data as Student[];
     } catch (e: any) {
-      setError(e.response?.data?.message || 'Failed to load students');
+      if (req === latestReq.current) setError(e.response?.data?.message || 'Failed to load students');
       return [];
-    } finally { setLoading(false); }
+    } finally { if (req === latestReq.current) setLoading(false); }
   }, []);
 
   const fetchOne = useCallback(async (id: string): Promise<Student | null> => {

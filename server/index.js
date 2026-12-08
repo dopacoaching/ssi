@@ -30,7 +30,8 @@ app.use(cookieParser());
 // the caller's library access is verified BEFORE the large body is read.
 const BULK_PATH = '/api/library/books/bulk';
 const defaultJson = express.json({ limit: '100kb' });
-app.use((req, res, next) => (req.path.startsWith(BULK_PATH) ? next() : defaultJson(req, res, next)));
+const isBulkPath = (p) => p === BULK_PATH || p.startsWith(BULK_PATH + '/');
+app.use((req, res, next) => (isBulkPath(req.path) ? next() : defaultJson(req, res, next)));
 
 // Ensure the MongoDB connection is established (and reused) before any route
 // touches the database. On Vercel this runs per cold start; the connection is

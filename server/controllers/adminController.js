@@ -76,10 +76,12 @@ async function listTeachers(req, res) {
 }
 
 async function createTeacher(req, res) {
-  const email = (req.body.email || '').trim();
-  const name  = (req.body.name  || '').trim();
+  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  const name  = typeof req.body.name  === 'string' ? req.body.name.trim()  : '';
   const { password, batchIds = [] } = req.body;
   if (!email || !password || !name) return badRequest(res, 'Username/Email, password, and name required');
+  if (typeof password !== 'string') return badRequest(res, 'Invalid password');
+  if (!Array.isArray(batchIds)) return badRequest(res, 'batchIds must be a list');
   if (password.length < 8) return badRequest(res, 'Password must be at least 8 characters');
   const exists = await userModel.findByEmail(email);
   if (exists) return badRequest(res, 'Username/Email already registered');
@@ -216,12 +218,19 @@ async function toggleBatchApproval(req, res) {
   if (month == null || year == null) {
     return badRequest(res, 'Month and year are required');
   }
+  if (typeof isApproved !== 'boolean') {
+    return badRequest(res, 'isApproved must be true or false');
+  }
 
   const m = Number(month);
   const y = Number(year);
+  if (!Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(y) || y < 2000 || y > 2100) {
+    return badRequest(res, 'Month must be 1-12 and year a valid year');
+  }
 
   const batchInfo = await batchModel.findById(id);
-  const batchName = batchInfo?.name || id;
+  if (!batchInfo) return notFound(res, 'Batch not found');
+  const batchName = batchInfo.name;
 
   if (isApproved) {
     const approval = await BatchApproval.findOneAndUpdate(
@@ -310,13 +319,14 @@ async function transferStudents(req, res) {
     return notFound(res, 'Target batch not found');
   }
 
-  await Student.updateMany(
+  const result = await Student.updateMany(
     { _id: { $in: studentIds } },
     { batchId: targetBatchId }
   );
+  const moved = result.modifiedCount;
 
-  logAudit(req, 'UPDATE', 'Student', '', `Transferred ${studentIds.length} student(s) to batch "${targetBatch.name}"`);
-  return ok(res, null, `${studentIds.length} students transferred successfully`);
+  logAudit(req, 'UPDATE', 'Student', '', `Transferred ${moved} student(s) to batch "${targetBatch.name}"`);
+  return ok(res, null, `${moved} students transferred successfully`);
 }
 
 module.exports = {

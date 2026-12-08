@@ -31,6 +31,14 @@ interface ImportSummary {
   ignored: number;  // clean sheet rows from other batches / unknown ids
   batchErrors: (SheetError & { studentName: string })[]; // rows with errors for students of this batch: left blank
   otherErrors: SheetError[]; // rows with errors that match no student of this batch
+  warning: string | null;    // red-cell check could not run fully
+}
+
+// Today's date (YYYY-MM-DD) in the browser's timezone; toISOString() would give
+// the UTC date, which is yesterday between 00:00 and 05:30 IST.
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 const inputCls = 'border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
@@ -56,7 +64,17 @@ export default function BatchTestEntry() {
   const [importFlags, setImportFlags] = useState<Record<string, ImportFlag>>({});
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importing, setImporting] = useState(false);
+  const [fillValue, setFillValue] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Identity of the current test configuration. Async work (loading students,
+  // parsing a sheet) checks it afterwards and drops its result if the teacher
+  // changed batch/subject/date meanwhile, so stale data never lands in the grid.
+  const configKey = `${batchId}|${isWeekly}|${testType}|${subject}|${weekDate}|${month}|${year}`;
+  const configRef = useRef(configKey);
+  configRef.current = configKey;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   const visibleBatches = user?.role === 'ADMIN'
     ? batches
@@ -99,7 +117,14 @@ export default function BatchTestEntry() {
 
   async function handleLoadStudents() {
     if (!batchId) return;
+    if (entries.some(e => e.marks.trim() !== '')
+      && !window.confirm('Reload the student list? Marks already in the grid will be cleared.')) return;
+    const key = configKey;
+    setStudentsLoaded(false);
+    setImportFlags({});
+    setImportSummary(null);
     await fetchByBatch(batchId);
+    if (configRef.current !== key) return; // settings changed while loading
     setStudentsLoaded(true);
   }
 
@@ -109,12 +134,29 @@ export default function BatchTestEntry() {
     }
   }, [students, studentsLoaded]);
 
-  function setMark(studentId: string, val: string) {
-    setEntries(prev => prev.map(e => e.studentId === studentId ? { ...e, marks: val } : e));
+  // A hand-typed mark replaces whatever the sheet said, so its import tag no
+  // longer applies. 'error' is kept (its badge switches to "entered by hand")
+  // so clearing the mark again brings the "still blank" warning back.
+  function dropImportFlags(keep: (studentId: string) => boolean) {
+    setImportFlags(prev => {
+      const next: Record<string, ImportFlag> = {};
+      for (const [id, f] of Object.entries(prev)) if (f === 'error' || keep(id)) next[id] = f;
+      return next;
+    });
   }
 
-  function fillAll(val: string) {
+  function setMark(studentId: string, val: string) {
+    setEntries(prev => prev.map(e => e.studentId === studentId ? { ...e, marks: val } : e));
+    dropImportFlags(id => id !== studentId);
+  }
+
+  function fillAll() {
+    const val = fillValue.trim();
+    if (val === '' || !isFinite(Number(val)) || Number(val) < 0) { toast.error('Enter a valid mark to fill'); return; }
+    if (entries.some(e => e.marks.trim() !== '')
+      && !window.confirm(`Set every student's mark to ${val}? This replaces the marks already entered.`)) return;
     setEntries(prev => prev.map(e => ({ ...e, marks: val })));
+    dropImportFlags(() => false);
   }
 
   // Fill the grid from an uploaded score sheet. Students are matched by
@@ -127,22 +169,44 @@ export default function BatchTestEntry() {
     ev.target.value = ''; // allow re-uploading the same file
     if (!file) return;
     setImporting(true);
+    const key = configKey;
     try {
-      const { rows, errors } = await parseScoreSheet(file);
-      const errorsById = new Map<string, SheetError>();
-      for (const er of errors) if (er.candidateId && !errorsById.has(er.candidateId)) errorsById.set(er.candidateId, er);
+      const { rows, errors, warning } = await parseScoreSheet(file);
+      if (configRef.current !== key) { toast.error('Test settings changed while reading the file; upload it again.'); return; }
+      // A student can have several error rows (e.g. two red rows); keep them all.
+      const errorsById = new Map<string, SheetError[]>();
+      for (const er of errors) {
+        if (!er.candidateId) continue;
+        const list = errorsById.get(er.candidateId);
+        if (list) list.push(er); else errorsById.set(er.candidateId, [er]);
+      }
       const flags: Record<string, ImportFlag> = {};
       const used = new Set<string>();
       const usedErrors = new Set<SheetError>();
       const batchErrors: ImportSummary['batchErrors'] = [];
       let matched = 0, absent = 0, clamped = 0;
-      const next = entries.map(e => {
+      // Two batch students whose Reg Nos are equal once leading zeros are
+      // dropped (e.g. "07" and "7") can't be told apart in the sheet.
+      const keyCount = new Map<string, number>();
+      for (const e of entriesRef.current) {
+        const k = normaliseId(studentMap[e.studentId]?.regNumber);
+        if (k) keyCount.set(k, (keyCount.get(k) || 0) + 1);
+      }
+      const next = entriesRef.current.map(e => {
         const s = studentMap[e.studentId];
         const key = normaliseId(s?.regNumber);
-        const er = key ? errorsById.get(key) : undefined;
-        if (er) {
-          usedErrors.add(er);
-          batchErrors.push({ ...er, studentName: s?.fullName || '' });
+        if (key && (keyCount.get(key) || 0) > 1) {
+          batchErrors.push({ row: 0, candidateId: key, name: s?.fullName || '', studentName: s?.fullName || '',
+            reason: `Reg No. ${s?.regNumber} matches another student in this batch (leading zeros ignored), so the sheet row can't be assigned` });
+          flags[e.studentId] = 'error';
+          return { ...e, marks: '' };
+        }
+        const ers = key ? errorsById.get(key) : undefined;
+        if (ers) {
+          for (const er of ers) {
+            usedErrors.add(er);
+            batchErrors.push({ ...er, studentName: s?.fullName || '' });
+          }
           flags[e.studentId] = 'error';
           return { ...e, marks: '' };
         }
@@ -154,6 +218,7 @@ export default function BatchTestEntry() {
         flags[e.studentId] = 'sheet';
         return { ...e, marks: String(row.total) };
       });
+      for (const [k, n] of keyCount) if (n > 1 && rows.has(k)) used.add(k);
       if (matched === 0 && batchErrors.length === 0) {
         toast.error('No student in this batch matched a CANDIDATE ID in the sheet; nothing was filled');
         return;
@@ -161,9 +226,11 @@ export default function BatchTestEntry() {
       setEntries(next);
       setImportFlags(flags);
       const otherErrors = errors.filter(er => !usedErrors.has(er));
-      setImportSummary({ fileName: file.name, matched, absent, clamped, ignored: rows.size - used.size, batchErrors, otherErrors });
-      if (batchErrors.length) toast.error(`${batchErrors.length} student(s) have errors in the sheet and were left blank. Check the list before saving.`);
-      toast.success(`Filled ${matched} mark(s) from ${file.name}. Review and click Save.`);
+      setImportSummary({ fileName: file.name, matched, absent, clamped, ignored: rows.size - used.size, batchErrors, otherErrors, warning });
+      const blanked = Object.values(flags).filter(f => f === 'error').length;
+      if (blanked) toast.error(`${blanked} student(s) have errors in the sheet and were left blank. Check the list before saving.`);
+      if (warning) toast.error(warning, { duration: 8000 });
+      if (matched > 0) toast.success(`Filled ${matched} mark(s) from ${file.name}. Review and click Save.`);
     } catch (err: any) {
       toast.error(err?.message || 'Could not read the file');
     } finally {
@@ -180,7 +247,13 @@ export default function BatchTestEntry() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const validEntries = entries.filter(e => e.marks.trim() !== '' && isFinite(Number(e.marks)) && Number(e.marks) >= 0);
+    const filled = entries.filter(e => e.marks.trim() !== '');
+    const invalid = filled.filter(e => !isFinite(Number(e.marks)) || Number(e.marks) < 0);
+    if (invalid.length) {
+      toast.error(`${invalid.length} mark(s) are not valid numbers. Fix or clear them before saving.`);
+      return;
+    }
+    const validEntries = filled;
     if (validEntries.length === 0) { toast.error('Enter at least one mark'); return; }
     const over = validEntries.filter(e => Number(e.marks) > Number(maxMarks));
     if (over.length) {
@@ -287,7 +360,7 @@ export default function BatchTestEntry() {
               {isWeekly ? (
                 <div>
                   <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5 font-medium">Date</label>
-                  <input type="date" required value={weekDate} max={new Date().toISOString().split('T')[0]}
+                  <input type="date" required value={weekDate} max={localToday()}
                     onChange={e => setWeekDate(e.target.value)} className={inputCls} />
                 </div>
               ) : (
@@ -341,8 +414,12 @@ export default function BatchTestEntry() {
                   </button>
                   <span className="text-xs text-gray-400 dark:text-gray-500">Fill all:</span>
                   <input type="number" step="any" min="0" max={Number(maxMarks)} placeholder="marks"
-                    onChange={e => fillAll(e.target.value)}
+                    value={fillValue} onChange={e => setFillValue(e.target.value)}
                     className="w-20 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+                  <button type="button" onClick={fillAll}
+                    className="border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-medium">
+                    Apply
+                  </button>
                 </div>
               </div>
               {importSummary && (
@@ -352,27 +429,36 @@ export default function BatchTestEntry() {
                     <span className="font-medium">{importSummary.matched}</span> matched
                     {importSummary.absent > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.absent}</span> not in sheet (set to 0)</>}
                     {importSummary.clamped > 0 && <>, <span className="font-medium text-amber-600 dark:text-amber-400">{importSummary.clamped}</span> negative total(s) saved as 0</>}
-                    {importSummary.batchErrors.length > 0 && <>, <span className="font-medium text-red-600 dark:text-red-400">{importSummary.batchErrors.length}</span> left blank (error in sheet)</>}
+                    {importSummary.batchErrors.length > 0 && <>, <span className="font-medium text-red-600 dark:text-red-400">{new Set(importSummary.batchErrors.map(er => er.candidateId)).size}</span> left blank (error in sheet)</>}
                     {importSummary.ignored > 0 && <>, {importSummary.ignored} row(s) from other batches ignored</>}.
                     {' '}Nothing is saved until you click Save.
                   </p>
+                  {importSummary.warning && (
+                    <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 font-medium text-amber-800 dark:text-amber-300">
+                      {importSummary.warning}
+                    </div>
+                  )}
                   {importSummary.batchErrors.length > 0 && (
                     <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-red-700 dark:text-red-300">
                       <p className="font-medium">Not imported because of errors in the sheet. Enter these marks by hand, or they won't be saved:</p>
                       <ul className="list-disc pl-5 mt-1 space-y-0.5">
                         {importSummary.batchErrors.map(er => (
                           <li key={`${er.row}-${er.candidateId}`}>
-                            Row {er.row}: {er.studentName || er.name} ({er.candidateId}): {er.reason}
+                            {er.row > 0 ? `Row ${er.row}: ` : ''}{er.studentName || er.name} ({er.candidateId}): {er.reason}
                           </li>
                         ))}
                       </ul>
                     </div>
                   )}
+                  {importSummary.otherErrors.length > 0 && importSummary.absent > 0 && (
+                    <p className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 font-medium text-amber-800 dark:text-amber-300">
+                      {importSummary.otherErrors.length} row(s) with errors could not be matched to a student (see below). If a row's CANDIDATE ID is wrong or blank, that student may be one of those marked "not in sheet" with 0. Check them before saving.
+                    </p>
+                  )}
                   {importSummary.otherErrors.length > 0 && (
                     <details className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-amber-800 dark:text-amber-300">
                       <summary className="cursor-pointer font-medium">
                         {importSummary.otherErrors.length} other row(s) with errors didn't match any student in this batch
-                        {importSummary.absent > 0 && ' (if the CANDIDATE ID itself is wrong, the student may be one of those marked "not in sheet")'}
                       </summary>
                       <ul className="list-disc pl-5 mt-1 space-y-0.5">
                         {importSummary.otherErrors.map(er => (
@@ -405,9 +491,11 @@ export default function BatchTestEntry() {
                             {importFlags[e.studentId] === 'absent' && (
                               <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">not in sheet</span>
                             )}
-                            {importFlags[e.studentId] === 'error' && (
+                            {importFlags[e.studentId] === 'error' && (e.marks.trim() === '' ? (
                               <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">error in sheet</span>
-                            )}
+                            ) : (
+                              <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">entered by hand</span>
+                            ))}
                             {importFlags[e.studentId] === 'clamped' && (
                               <span className="ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">negative → 0</span>
                             )}
@@ -430,7 +518,7 @@ export default function BatchTestEntry() {
               <div className="px-5 py-4 border-t border-gray-100 dark:border-gray-700">
                 <button type="submit" disabled={submitting}
                   className="bg-indigo-600 text-white px-6 py-2.5 rounded-xl text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 transition-colors">
-                  {submitting ? 'Saving…' : `Save ${entries.filter(e => e.marks !== '').length} Results`}
+                  {submitting ? 'Saving…' : `Save ${entries.filter(e => e.marks.trim() !== '' && isFinite(Number(e.marks)) && Number(e.marks) >= 0).length} Results`}
                 </button>
                 {(() => {
                   const pending = entries.filter(e => importFlags[e.studentId] === 'error' && e.marks.trim() === '').length;

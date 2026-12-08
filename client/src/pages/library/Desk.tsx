@@ -120,6 +120,7 @@ function IssuePanel({ campusId, isAdmin, campusInfo, staffName, initialReg }: {
   const [lostResult, setLostResult] = useState<ReportLostResult | null>(null);
 
   const issuingRef = useRef(false);
+  const lookupSeq = useRef(0);
 
   useEffect(() => {
     if (initialReg) { setReg(initialReg); lookupStudent(initialReg); } else regRef.current?.focus();
@@ -134,18 +135,21 @@ function IssuePanel({ campusId, isAdmin, campusInfo, staffName, initialReg }: {
 
   const lookupStudent = async (override?: string) => {
     const r = (override ?? reg).trim();
-    if (!r || loadingStudent) return;
+    if (!r) return;
+    const seq = ++lookupSeq.current; // newest lookup supersedes any in flight
     resetMessages(); setStudent(null); setPreview(null); setCat('');
     setBackdate(noBackdate); // never carry a backdate over to another student
     setLoadingStudent(true);
     try {
       const c = await getStudentCard(r, campusId);
+      if (seq !== lookupSeq.current) return;
       setStudent(c);
       if (c.eligibility.canIssue) setTimeout(() => catRef.current?.focus(), 0);
     } catch (e: any) {
+      if (seq !== lookupSeq.current) return;
       setError(e.response?.data?.message || 'Could not load student');
       regRef.current?.select();
-    } finally { setLoadingStudent(false); }
+    } finally { if (seq === lookupSeq.current) setLoadingStudent(false); }
   };
 
   const confirmIssue = useCallback(async (catalogNumber: string) => {
@@ -194,7 +198,7 @@ function IssuePanel({ campusId, isAdmin, campusInfo, staffName, initialReg }: {
     }
     resetMessages(); setPreview(null);
     setPreviewing(true);
-    try { setPreview(await getCopyCard(n, campusId)); }
+    try { setPreview(await getCopyCard(n, campusId)); catRef.current?.select(); }
     catch (e: any) { setError(e.response?.data?.message || 'Copy not found'); catRef.current?.select(); }
     finally { setPreviewing(false); }
   };
@@ -317,6 +321,7 @@ function ReturnPanel({ campusId, isAdmin, initialCat }: { campusId: string; isAd
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const lookupSeq = useRef(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [result, setResult] = useState<ReturnResult | null>(null);
@@ -338,12 +343,16 @@ function ReturnPanel({ campusId, isAdmin, initialCat }: { campusId: string; isAd
 
   const lookup = async (override?: string) => {
     const n = (override ?? cat).trim().toUpperCase();
-    if (!n || loading) return;
+    if (!n) return;
+    const seq = ++lookupSeq.current; // newest lookup supersedes any in flight
     setError(''); setNotice(''); setResult(null); setCopy(null); resetForm();
     setLoading(true);
-    try { setCopy(await getCopyCard(n, campusId)); }
-    catch (e: any) { setError(e.response?.data?.message || 'Copy not found'); catRef.current?.select(); }
-    finally { setLoading(false); }
+    try {
+      const c = await getCopyCard(n, campusId);
+      if (seq === lookupSeq.current) setCopy(c);
+    }
+    catch (e: any) { if (seq === lookupSeq.current) { setError(e.response?.data?.message || 'Copy not found'); catRef.current?.select(); } }
+    finally { if (seq === lookupSeq.current) setLoading(false); }
   };
 
   const next = () => { setCat(''); setCopy(null); resetForm(); setTimeout(() => catRef.current?.focus(), 0); };

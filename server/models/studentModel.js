@@ -142,7 +142,8 @@ const search = async (q, batchIds) => {
       { regNumber: containsInsensitive(q) },
     ],
   };
-  if (batchIds && batchIds.length > 0) where.batchId = { $in: batchIds };
+  // batchIds null = unrestricted (admin); an empty array = no batches = no results.
+  if (batchIds) where.batchId = { $in: batchIds };
   const students = await Student.find(where)
     .select(BASE_FIELDS).sort({ regNumber: 1 }).limit(10).lean();
   await attachBatch(students);
@@ -151,7 +152,7 @@ const search = async (q, batchIds) => {
 
 const findAllWithLatestCE = async (batchIds) => {
   const where = { isActive: true };
-  if (batchIds && batchIds.length > 0) where.batchId = { $in: batchIds };
+  if (batchIds) where.batchId = { $in: batchIds }; // [] = teacher with no batches = nothing
   const students = await Student.find(where)
     .select(BASE_FIELDS).sort({ batchId: 1, regNumber: 1 }).lean();
   await attachBatch(students);

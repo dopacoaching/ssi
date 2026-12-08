@@ -34,9 +34,10 @@ function signTokens(u) {
 async function login(req, res) {
   // Trim surrounding whitespace so a stray space in the email/reg number
   // doesn't cause a false "account not found".
-  const email     = (req.body.email     || '').trim();
-  const regNumber = (req.body.regNumber || '').trim();
-  const { password } = req.body;
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const email     = str(req.body.email).trim();
+  const regNumber = str(req.body.regNumber).trim();
+  const password  = str(req.body.password);
   if ((!email && !regNumber) || !password) return badRequest(res, 'Credentials and password required');
 
   let account = null;

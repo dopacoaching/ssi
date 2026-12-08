@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { blockEnterSubmit } from '../utils/forms';
 import { useStudents, Student } from '../hooks/useStudents';
@@ -52,6 +52,12 @@ export default function BatchCEEntryTab({ batches }: Props) {
 
   useEffect(() => { setRows([]); setLoaded(false); }, [batchId, month, year]);
 
+  // A load started for one batch/month must not fill the grid after the
+  // teacher has switched to another.
+  const loadKey = `${batchId}|${month}|${year}`;
+  const loadKeyRef = useRef(loadKey);
+  loadKeyRef.current = loadKey;
+
   const m = Number(month), y = Number(year);
   const isFuture = y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1);
   const canLoad = !!batchId && Number.isInteger(m) && m >= 1 && m <= 12 && Number.isInteger(y) && y >= 2000 && !isFuture;
@@ -59,8 +65,10 @@ export default function BatchCEEntryTab({ batches }: Props) {
   async function load() {
     if (!canLoad) return;
     setLoading(true);
+    const key = loadKey;
     try {
       const [list, monthData] = await Promise.all([fetchByBatch(batchId), fetchMonth(batchId, m, y)]);
+      if (loadKeyRef.current !== key) return;
       const byStudent = new Map(monthData.records.map(r => [r.studentId, r]));
       setWorkingDays(monthData.workingDays);
       setWdInput(monthData.workingDays != null ? String(monthData.workingDays) : '');

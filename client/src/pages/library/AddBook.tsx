@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
@@ -20,6 +20,7 @@ export default function AddBook() {
   const [target, setTarget] = useState<Book | null>(null); // add copies to this book instead
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<AddResult | null>(null);
+  const submitting = useRef(false);
 
   useEffect(() => {
     fetchMe().catch((e: any) => toast.error(e.response?.data?.message || 'Failed to load library'));
@@ -56,9 +57,11 @@ export default function AddBook() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
     if (me?.isAdmin && !campusId) { toast.error('Select a campus'); return; }
     const count = Number(form.copies);
     if (!Number.isInteger(count) || count < 1 || count > 200) { toast.error('Copies must be a whole number from 1 to 200'); return; }
+    submitting.current = true;
     setSaving(true);
     try {
       if (target) {
@@ -66,7 +69,7 @@ export default function AddBook() {
         setResult(r);
         toast.success(`${r.copies.length} ${r.copies.length === 1 ? 'copy' : 'copies'} added`);
       } else {
-        if (!title) { toast.error('Title is required'); setSaving(false); return; }
+        if (!title) { toast.error('Title is required'); return; }
         const r = await createBook({
           ...(me?.isAdmin ? { campusId } : {}),
           title,
@@ -82,7 +85,7 @@ export default function AddBook() {
       fetchMe().catch(() => {}); // refresh category/shelf lists
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to save');
-    } finally { setSaving(false); }
+    } finally { submitting.current = false; setSaving(false); }
   }
 
   return (
@@ -105,7 +108,13 @@ export default function AddBook() {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4">
+          <form onSubmit={handleSubmit}
+            onKeyDown={(e) => {
+              // A barcode scanner's Enter must not submit the form from a text field (the submit button still works)
+              const t = e.target as HTMLElement;
+              if (e.key === 'Enter' && t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'submit') e.preventDefault();
+            }}
+            className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4">
             {me?.isAdmin && (
               <div>
                 <label className={labelCls}>Campus *</label>

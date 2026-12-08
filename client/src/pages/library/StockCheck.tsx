@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
@@ -26,6 +26,7 @@ export default function StockCheck() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
+  const loadSeq = useRef(0);
 
   useEffect(() => { fetchMe().catch((e: any) => toast.error(e.response?.data?.message || 'Failed to load library')); }, [fetchMe]);
   const isAdmin = !!me?.isAdmin;
@@ -33,12 +34,14 @@ export default function StockCheck() {
 
   const load = useCallback(async () => {
     if (!me) return;
+    const seq = ++loadSeq.current;
     setLoading(true); setError('');
     try {
       const r = await list({ campusId: isAdmin && campusId ? campusId : undefined, page, limit: LIMIT });
+      if (seq !== loadSeq.current) return;
       setItems(r.items); setTotal(r.total);
-    } catch (e: any) { setError(e.response?.data?.message || 'Could not load stock checks'); }
-    finally { setLoading(false); }
+    } catch (e: any) { if (seq === loadSeq.current) setError(e.response?.data?.message || 'Could not load stock checks'); }
+    finally { if (seq === loadSeq.current) setLoading(false); }
   }, [me, isAdmin, campusId, page, list]);
 
   useEffect(() => { load(); }, [load]);

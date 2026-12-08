@@ -6,13 +6,13 @@ const VALID_ENTITIES = ['Student', 'WeeklyTest', 'MonthlyTest', 'CERecord', 'Bat
 
 async function list(req, res) {
   const { page = '1', limit = '50', action, entity, search, from, to } = req.query;
-  const take = Math.min(Number(limit) || 50, 100);
-  const skip = (Math.max(Number(page), 1) - 1) * take;
+  const take = Math.min(Math.max(Math.floor(Number(limit)) || 50, 1), 100);
+  const skip = (Math.max(Math.floor(Number(page)) || 1, 1) - 1) * take;
 
   const where = {};
   if (action && VALID_ACTIONS.includes(action))   where.action = action;
   if (entity && VALID_ENTITIES.includes(entity))  where.entity = entity;
-  if (search && search.trim()) {
+  if (typeof search === 'string' && search.trim()) {
     where.$or = [
       { userName:    containsInsensitive(search.trim()) },
       { description: containsInsensitive(search.trim()) },

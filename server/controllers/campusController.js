@@ -62,7 +62,7 @@ async function createCampus(req, res) {
   if (dupes.some((c) => c.code === code)) return badRequest(res, 'A campus with this code already exists');
 
   const campus = await campusModel.create(data);
-  logAudit(req, 'CREATE', 'Campus', campus.id, `Created campus "${campus.name}" (${campus.code})`);
+  await logAudit(req, 'CREATE', 'Campus', campus.id, `Created campus "${campus.name}" (${campus.code})`);
   return created(res, campus);
 }
 
@@ -153,7 +153,7 @@ async function updateCampus(req, res) {
   if (data.isActive !== undefined && data.isActive !== existing.isActive) {
     changes.push(data.isActive ? 'reactivated' : 'deactivated');
   }
-  logAudit(req, 'UPDATE', 'Campus', existing.id,
+  await logAudit(req, 'UPDATE', 'Campus', existing.id,
     `Updated campus "${existing.name}" (${existing.code}): ${changes.join(', ') || 'no changes'}`);
   return ok(res, updated);
 }
@@ -195,7 +195,7 @@ async function updateSettings(req, res) {
   const changes = Object.keys(data)
     .filter((k) => data[k] !== before[k])
     .map((k) => `${SETTING_RULES[k].label} ${before[k]} -> ${data[k]}`);
-  logAudit(req, 'UPDATE', 'LibrarySettings', updated.id,
+  await logAudit(req, 'UPDATE', 'LibrarySettings', updated.id,
     `Updated library settings: ${changes.join(', ') || 'no changes'}`);
   return ok(res, updated);
 }

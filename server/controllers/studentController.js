@@ -28,10 +28,11 @@ async function getOne(req, res) {
 }
 
 async function create(req, res) {
-  const fullName  = (req.body.fullName  || '').trim();
-  const regNumber = (req.body.regNumber || '').trim();
+  const fullName  = typeof req.body.fullName  === 'string' ? req.body.fullName.trim()  : '';
+  const regNumber = typeof req.body.regNumber === 'string' ? req.body.regNumber.trim() : '';
   const { batchId, password } = req.body;
   if (!fullName || !regNumber || !batchId) return badRequest(res, 'Missing required fields');
+  if (password != null && password !== '' && typeof password !== 'string') return badRequest(res, 'Invalid password');
   if (req.user.role === 'TEACHER' && !req.user.batchIds.includes(batchId)) {
     return forbidden(res);
   }
@@ -74,7 +75,10 @@ async function update(req, res) {
   const updateData = {};
   if (fullName       !== undefined) updateData.fullName       = String(fullName).trim();
   if (regNumber      !== undefined) updateData.regNumber      = String(regNumber).trim();
-  
+  if (updateData.fullName === '' || updateData.regNumber === '')
+    return badRequest(res, 'Name and Reg No. cannot be blank');
+  if (password && typeof password !== 'string') return badRequest(res, 'Invalid password');
+
   if (password) {
     updateData.password = await bcrypt.hash(password, 12);
   }
@@ -113,7 +117,7 @@ async function batchReport(req, res) {
 }
 
 async function search(req, res) {
-  const q = (req.query.q || '').trim();
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (q.length < 2) return ok(res, []);
   const batchIds = req.user.role === 'TEACHER' ? req.user.batchIds : null;
   const results = await studentModel.search(q, batchIds);

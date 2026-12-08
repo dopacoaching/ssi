@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import { useLibrary } from '../../hooks/useLibrary';
@@ -52,6 +52,8 @@ export default function Reports() {
   const isAdmin = !!me?.isAdmin;
   const defs = useMemo(() => REPORTS.filter((r) => !r.adminOnly || isAdmin), [isAdmin]);
   const def = REPORTS.find((r) => r.type === type) || REPORTS[0];
+  const typeRef = useRef(type);
+  typeRef.current = type;
 
   const changeType = (t: string) => { setType(t); setReport(null); setError(''); setGroup(''); };
 
@@ -69,8 +71,11 @@ export default function Reports() {
       if (def.extra === 'status') params.status = status || undefined;
       if (def.extra === 'limit') params.limit = limit ? Number(limit) : undefined;
       if (def.extra === 'months') params.months = months ? Number(months) : undefined;
-      setReport(await fetchReport(type, params));
+      const runType = type;
+      const r = await fetchReport(runType, params);
+      if (runType === typeRef.current) setReport(r); // ignore a run for a report type no longer selected
     } catch (e: any) {
+      if (type !== typeRef.current) return;
       setReport(null);
       setError(e.response?.data?.message || 'Could not run the report');
     } finally { setLoading(false); }

@@ -106,7 +106,17 @@ export default function StudentDetail() {
 
 
 
+  // Number('') is 0, so a cleared field would silently save 0: validate first.
+  function validEdit(marks: string, maxMarks: string): boolean {
+    const mk = String(marks).trim(), mx = String(maxMarks).trim();
+    if (mk === '' || !isFinite(Number(mk)) || Number(mk) < 0) { toast.error('Enter valid marks'); return false; }
+    if (mx === '' || !isFinite(Number(mx)) || Number(mx) <= 0) { toast.error('Enter valid max marks'); return false; }
+    if (Number(mk) > Number(mx)) { toast.error('Marks cannot exceed max marks'); return false; }
+    return true;
+  }
+
   async function handleUpdateWeekly(testId: string) {
+    if (!validEdit(editWForm.marks, editWForm.maxMarks)) return;
     try {
       await updateWeekly(testId, {
         marks: Number(editWForm.marks),
@@ -135,6 +145,7 @@ export default function StudentDetail() {
   }
 
   async function handleUpdateMonthly(testId: string) {
+    if (!validEdit(editMForm.marks, editMForm.maxMarks)) return;
     try {
       await updateMonthly(testId, {
         marks: Number(editMForm.marks),
@@ -175,13 +186,17 @@ export default function StudentDetail() {
   useEffect(() => {
     // Skip fetching for students — StudentPortal handles its own data loading
     if (!id || user?.role === 'STUDENT') return;
+    let cancelled = false; // ignore a slow response for the previous student
+    setStudentError(false);
     fetchOne(id).then((s) => {
+      if (cancelled) return;
       if (s === null) setStudentError(true);
       else setStudent(s);
     });
     fetchCE().catch(() => {});
     fetchAll().catch(() => {});
     fetchRemarks().catch(() => {});
+    return () => { cancelled = true; };
   }, [id, user?.role, fetchOne, fetchCE, fetchAll, fetchRemarks]);
 
   function openEditStudent(s: Student) {
@@ -919,7 +934,7 @@ export default function StudentDetail() {
                 <div>
                   <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5 font-medium">Date</label>
                   <input type="date" required value={wForm.weekDate}
-                    max={new Date().toISOString().split('T')[0]}
+                    max={(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
                     onChange={(e) => setWForm({ ...wForm, weekDate: e.target.value })} className={inputCls} />
                 </div>
                 <div>

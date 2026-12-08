@@ -177,12 +177,40 @@ const VALID_TEST_TYPES   = new Set(['Theory', 'MCQ']);
 // CE math totals (see syncCEForMonth below). Monthly entry still sends 'math'.
 const VALID_SUBJECTS     = new Set(['physics', 'chemistry', 'math', 'mathematics', 'biology', 'language 1', 'language 2', 'psychology', 'computer science']);
 
+// Canonical display casing for known subjects, so "physics" and "Physics" are
+// stored the same way. 'Math' and 'Mathematics' stay distinct labels (Monthly
+// vs Weekly entry) but are treated as one subject for duplicate checks.
+const SUBJECT_LABELS = {
+  physics: 'Physics', chemistry: 'Chemistry', math: 'Math', mathematics: 'Mathematics',
+  biology: 'Biology', 'language 1': 'Language 1', 'language 2': 'Language 2',
+  psychology: 'Psychology', 'computer science': 'Computer Science', 'general mcq': 'General MCQ',
+};
+function canonicalSubject(subject) {
+  const t = String(subject).trim().replace(/\s+/g, ' ');
+  return SUBJECT_LABELS[t.toLowerCase()] || t;
+}
+
+// Teachers work in IST; the server (Vercel) runs in UTC. "Today" for the
+// future-date check is the IST calendar date, compared as YYYY-MM-DD.
+function istTodayStr() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function istNowMonthYear() {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000);
+  return { month: d.getUTCMonth() + 1, year: d.getUTCFullYear() };
+}
+
+const isBlankMark = (v) => v == null || (typeof v === 'string' && v.trim() === '');
+const isValidMonth = (m) => Number.isInteger(m) && m >= 1 && m <= 12;
+const isValidYear  = (y) => Number.isInteger(y) && y >= 2000 && y <= 2100;
+
 async function addWeekly(req, res) {
   const student = await guardStudent(req, res);
   if (!student) return;
-  const { weekDate, testType, subject, chapter, marks, maxMarks } = req.body;
-  if (!weekDate || !subject || marks == null || !maxMarks)
+  const { weekDate, testType, chapter, marks, maxMarks } = req.body;
+  if (!weekDate || typeof req.body.subject !== 'string' || !req.body.subject.trim() || isBlankMark(marks) || !maxMarks)
     return badRequest(res, "Missing fields");
+  const subject = canonicalSubject(req.body.subject);
   if (testType !== undefined && !VALID_TEST_TYPES.has(testType))
     return badRequest(res, "testType must be 'Theory' or 'MCQ'");
   const effectiveType = testType || 'Theory';
@@ -209,9 +237,7 @@ async function addWeekly(req, res) {
       "This month has been approved by admin and is locked",
     );
   }
-  const today = new Date();
-  today.setHours(23, 59, 59, 999);
-  if (d > today) return badRequest(res, "Test date cannot be in the future");
+  if (d.toISOString().slice(0, 10) > istTodayStr()) return badRequest(res, "Test date cannot be in the future");
 
   const dup = await testModel.findWeeklyDuplicate(
     req.params.id,
@@ -251,9 +277,12 @@ async function listMonthly(req, res) {
 async function addMonthly(req, res) {
   const student = await guardStudent(req, res);
   if (!student) return;
-  const { month, year, testType, subject, marks, maxMarks } = req.body;
-  if (!month || !year || !subject || marks == null || !maxMarks)
+  const { month, year, testType, marks, maxMarks } = req.body;
+  if (!month || !year || typeof req.body.subject !== 'string' || !req.body.subject.trim() || isBlankMark(marks) || !maxMarks)
     return badRequest(res, "Missing fields");
+  const subject = canonicalSubject(req.body.subject);
+  if (!isValidMonth(Number(month)) || !isValidYear(Number(year)))
+    return badRequest(res, "month must be 1-12 and year a valid year");
   if (testType !== undefined && !VALID_TEST_TYPES.has(testType))
     return badRequest(res, "testType must be 'Theory' or 'MCQ'");
   const effectiveType = testType || 'Theory';
@@ -265,7 +294,7 @@ async function addMonthly(req, res) {
     return badRequest(res, "marks must be a non-negative number");
   if (Number(marks) > Number(maxMarks))
     return badRequest(res, "marks cannot exceed maxMarks");
-  const now = new Date();
+  const now = istNowMonthYear();
   const m = Number(month),
     y = Number(year);
   if (await isLocked(req.params.id, m, y, req.user.role)) {
@@ -274,10 +303,7 @@ async function addMonthly(req, res) {
       "This month has been approved by admin and is locked",
     );
   }
-  if (
-    y > now.getFullYear() ||
-    (y === now.getFullYear() && m > now.getMonth() + 1)
-  ) {
+  if (y > now.year || (y === now.year && m > now.month)) {
     return badRequest(res, "Test month cannot be in the future");
   }
 
@@ -319,7 +345,6 @@ async function bulkAdd(req, res) {
   const {
     isWeekly,
     testType,
-    subject,
     weekDate,
     month,
     year,
@@ -329,8 +354,9 @@ async function bulkAdd(req, res) {
   } = req.body;
   if (!Array.isArray(entries) || entries.length === 0)
     return badRequest(res, "No entries provided");
-  if (!subject || maxMarks == null)
+  if (typeof req.body.subject !== 'string' || !req.body.subject.trim() || maxMarks == null)
     return badRequest(res, "subject and maxMarks required");
+  const subject = canonicalSubject(req.body.subject);
   if (testType !== undefined && !VALID_TEST_TYPES.has(testType))
     return badRequest(res, "testType must be 'Theory' or 'MCQ'");
   const effectiveType = testType || 'Theory';
@@ -341,7 +367,8 @@ async function bulkAdd(req, res) {
   if (!isFinite(Number(maxMarks)))
     return badRequest(res, "maxMarks must be a finite number");
   for (const entry of entries) {
-    if (entry.marks == null) continue;
+    if (!entry || typeof entry !== 'object') return badRequest(res, 'Invalid entry');
+    if (isBlankMark(entry.marks)) continue;
     if (!isFinite(Number(entry.marks)) || Number(entry.marks) < 0)
       return badRequest(res, `Invalid marks for student ${entry.studentId}`);
     if (Number(entry.marks) > Number(maxMarks))
@@ -349,7 +376,7 @@ async function bulkAdd(req, res) {
   }
 
   // Verify every studentId in entries belongs to this batch (critical auth check)
-  const entryStudentIds = entries.filter(e => e.marks != null).map(e => e.studentId);
+  const entryStudentIds = entries.filter(e => !isBlankMark(e.marks)).map(e => e.studentId);
   const batchStudents = await Student.find({
     _id: { $in: entryStudentIds }, batchId, isActive: true,
   }).select('_id').lean();
@@ -363,9 +390,7 @@ async function bulkAdd(req, res) {
     if (!weekDate) return badRequest(res, "weekDate required for weekly tests");
     const d = new Date(weekDate);
     if (isNaN(d.getTime())) return badRequest(res, 'Invalid weekDate format');
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    if (d > today) return badRequest(res, "Test date cannot be in the future");
+    if (d.toISOString().slice(0, 10) > istTodayStr()) return badRequest(res, "Test date cannot be in the future");
     const targetMonth = d.getMonth() + 1,
       targetYear = d.getFullYear();
 
@@ -380,22 +405,23 @@ async function bulkAdd(req, res) {
     }
 
     // Batch-fetch existing duplicates for all students in one query
-    const studentIds = entries.filter(e => e.marks != null).map(e => e.studentId);
+    const studentIds = entries.filter(e => !isBlankMark(e.marks)).map(e => e.studentId);
     const existingWeekly = await WeeklyTest.find({
       studentId: { $in: studentIds },
-      subject,
+      subject: testModel.subjectMatch(subject),
       testType: testType || "Theory",
       weekDate: d,
     }).select('studentId').lean();
     const duplicateSet = new Set(existingWeekly.map(t => String(t.studentId)));
 
     for (const entry of entries) {
-      if (entry.marks == null) continue;
+      if (isBlankMark(entry.marks)) continue;
       if (!validStudentIds.has(entry.studentId)) { skippedCount++; continue; }
       if (duplicateSet.has(entry.studentId)) {
         skippedCount++;
         continue;
       }
+      duplicateSet.add(entry.studentId); // same student twice in one request
       await testModel.createWeekly({
         studentId: entry.studentId,
         weekDate: d,
@@ -413,11 +439,10 @@ async function bulkAdd(req, res) {
       return badRequest(res, "month and year required for monthly tests");
     const m = Number(month),
       y = Number(year);
-    const now = new Date();
-    if (
-      y > now.getFullYear() ||
-      (y === now.getFullYear() && m > now.getMonth() + 1)
-    ) {
+    if (!isValidMonth(m) || !isValidYear(y))
+      return badRequest(res, "month must be 1-12 and year a valid year");
+    const now = istNowMonthYear();
+    if (y > now.year || (y === now.year && m > now.month)) {
       return badRequest(res, "Test month cannot be in the future");
     }
 
@@ -432,10 +457,10 @@ async function bulkAdd(req, res) {
     }
 
     // Batch-fetch existing duplicates for all students in one query
-    const studentIds = entries.filter(e => e.marks != null).map(e => e.studentId);
+    const studentIds = entries.filter(e => !isBlankMark(e.marks)).map(e => e.studentId);
     const existingMonthly = await MonthlyTest.find({
       studentId: { $in: studentIds },
-      subject,
+      subject: testModel.subjectMatch(subject),
       testType: testType || "Theory",
       month: m,
       year: y,
@@ -443,12 +468,13 @@ async function bulkAdd(req, res) {
     const duplicateSet = new Set(existingMonthly.map(t => String(t.studentId)));
 
     for (const entry of entries) {
-      if (entry.marks == null) continue;
+      if (isBlankMark(entry.marks)) continue;
       if (!validStudentIds.has(entry.studentId)) { skippedCount++; continue; }
       if (duplicateSet.has(entry.studentId)) {
         skippedCount++;
         continue;
       }
+      duplicateSet.add(entry.studentId); // same student twice in one request
       await testModel.createMonthly({
         studentId: entry.studentId,
         month: m,
@@ -512,6 +538,8 @@ async function updateWeekly(req, res) {
   }
 
   const { marks, maxMarks, chapter } = req.body;
+  if (marks !== undefined && isBlankMark(marks)) return badRequest(res, "marks cannot be blank");
+  if (maxMarks !== undefined && isBlankMark(maxMarks)) return badRequest(res, "maxMarks cannot be blank");
   const resolvedMarks    = marks    !== undefined ? Number(marks)    : test.marks;
   const resolvedMaxMarks = maxMarks !== undefined ? Number(maxMarks) : test.maxMarks;
   if (marks !== undefined && (!isFinite(resolvedMarks) || resolvedMarks < 0))
@@ -592,6 +620,8 @@ async function updateMonthly(req, res) {
   }
 
   const { marks, maxMarks } = req.body;
+  if (marks !== undefined && isBlankMark(marks)) return badRequest(res, "marks cannot be blank");
+  if (maxMarks !== undefined && isBlankMark(maxMarks)) return badRequest(res, "maxMarks cannot be blank");
   const resolvedMarks    = marks    !== undefined ? Number(marks)    : test.marks;
   const resolvedMaxMarks = maxMarks !== undefined ? Number(maxMarks) : test.maxMarks;
   if (marks !== undefined && (!isFinite(resolvedMarks) || resolvedMarks < 0))

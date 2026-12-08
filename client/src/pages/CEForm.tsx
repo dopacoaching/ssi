@@ -1,4 +1,4 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
 import { useCE, CERecord } from '../hooks/useCE';
@@ -56,14 +56,23 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
 
   const workingDays = workingDaysMap[`${Number(form.year)}-${Number(form.month)}`];
 
+  // Reset the form only when the selected month changes or a record for it
+  // appears/disappears, not on every refetch of the records list (which
+  // happens after any test edit on the page and would wipe unsaved input).
+  const existingForMonth = existingRecords.find(
+    (r) => r.month === Number(form.month) && r.year === Number(form.year)
+  );
+  const existingId = existingForMonth?.id;
+  const recordsRef = useRef(existingRecords);
+  recordsRef.current = existingRecords;
   useEffect(() => {
     const m = Number(form.month);
     const y = Number(form.year);
     if (!m || !y) return;
-    const existing = existingRecords.find((r) => r.month === m && r.year === y);
+    const existing = recordsRef.current.find((r) => r.month === m && r.year === y);
     if (existing) setForm(recordToForm(existing));
     else setForm((f) => ({ ...blankForm(m, y), month: f.month, year: f.year }));
-  }, [form.month, form.year, existingRecords]);
+  }, [form.month, form.year, existingId]);
 
   const matchedRecord = existingRecords.find(
     (r) => r.month === Number(form.month) && r.year === Number(form.year)

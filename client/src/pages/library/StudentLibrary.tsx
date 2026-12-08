@@ -63,10 +63,13 @@ export default function StudentLibrary() {
     return () => { live = false; };
   }, [me, waitingCampus, isAdmin, campusId, regNumber, getStudentCard, getStudentHistory, retry]);
 
-  const past = data?.history.loans.filter((l) => l.status !== 'OPEN') ?? [];
-  const charges = data?.history.charges ?? [];
-  const payments = data?.history.payments ?? [];
-  const waivers = data?.history.waivers ?? [];
+  // The history endpoint ignores campusId for admins, so scope to the selected campus here
+  // (the collect/waive modals only act on the selected campus).
+  const inCampus = (id?: string) => !isAdmin || !campusId || id === campusId;
+  const past = data?.history.loans.filter((l) => l.status !== 'OPEN' && inCampus(l.campusId)) ?? [];
+  const charges = data?.history.charges.filter((c) => inCampus(c.campusId)) ?? [];
+  const payments = data?.history.payments?.filter((p) => inCampus(p.campus?.id)) ?? [];
+  const waivers = data?.history.waivers?.filter((w) => inCampus(w.campus?.id)) ?? [];
   const payable = charges.filter((c) => c.balance > 0);
   const waiveBtn = (c: ChargeView) => c.balance > 0 && (
     <button type="button" onClick={() => setWaiving(c)} className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline">{isAdmin ? 'Waive' : 'Request waiver'}</button>

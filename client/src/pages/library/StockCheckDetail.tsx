@@ -40,6 +40,8 @@ export default function StockCheckDetail() {
   const [last, setLast] = useState<ScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const busy = useRef(false);
+  const queue = useRef<string[]>([]);
+  const loadSeq = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [closing, setClosing] = useState(false);
@@ -54,32 +56,54 @@ export default function StockCheckDetail() {
   const isAdmin = !!me?.isAdmin;
 
   const load = useCallback(async (quiet = false) => {
+    const seq = ++loadSeq.current;
     if (!quiet) setLoading(true);
-    try { setData(await sc.get(id)); setError(''); setNotFound(false); }
+    try {
+      const d = await sc.get(id);
+      if (seq !== loadSeq.current) return;
+      setData(d); setError(''); setNotFound(false);
+    }
     catch (e: any) {
+      if (seq !== loadSeq.current) return;
       if (e.response?.status === 404) setNotFound(true);
       setError(e.response?.data?.message || 'Could not load the stock check');
-    } finally { setLoading(false); }
+    } finally { if (seq === loadSeq.current) setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    setData(null); setLast(null); setSelected(new Set()); queue.current = [];
+    load();
+  }, [load]);
 
   const isOpen = data?.status === 'OPEN';
   useEffect(() => { if (isOpen) inputRef.current?.focus(); }, [isOpen]);
 
-  const doScan = async () => {
-    const n = code.trim().toUpperCase();
-    if (!n || busy.current || !isOpen) return;
-    busy.current = true; setScanning(true); setCode('');
+  const runScan = async (n: string) => {
+    busy.current = true; setScanning(true);
     try {
-      const r = await sc.scan(id, n);
-      setLast(r);
-      setData((d) => (d ? { ...d, scanCount: r.scanCount } : d));
+      while (true) {
+        try {
+          const r = await sc.scan(id, n);
+          setLast(r);
+          setData((d) => (d ? { ...d, scanCount: r.scanCount } : d));
+        } catch (e: any) {
+          setLast({ result: 'NOT_FOUND', message: e.response?.data?.message || 'Scan failed. Try again.', copy: null, scanCount: data?.scanCount ?? 0 });
+        }
+        const nextCode = queue.current.shift();
+        if (!nextCode) break;
+        n = nextCode;
+      }
       load(true);
-    } catch (e: any) {
-      setLast({ result: 'NOT_FOUND', message: e.response?.data?.message || 'Scan failed. Try again.', copy: null, scanCount: data?.scanCount ?? 0 });
     } finally { busy.current = false; setScanning(false); inputRef.current?.focus(); }
+  };
+
+  const doScan = () => {
+    const n = code.trim().toUpperCase();
+    if (!n || !isOpen) return;
+    setCode(''); // clear immediately so the next scan starts from an empty box
+    if (busy.current) { queue.current.push(n); return; }
+    runScan(n);
   };
 
   const undo = async (copyId: string, catalogNumber: string) => {
@@ -220,7 +244,7 @@ export default function StockCheckDetail() {
                 <p className="text-xs text-gray-500 dark:text-gray-400">{data.scanCount} scanned{data.expectedCount != null ? ` of ${data.expectedCount} expected` : ''}</p>
               </div>
               <div className="flex gap-2">
-                {missing.length > 0 && <button type="button" onClick={() => exportMissingCopiesExcel(missing, `stock-check-missing-${data.campus.code}-${(data.closedAt || '').slice(0, 10)}.xlsx`)} className={ghostBtn}>Excel</button>}
+                {missing.length > 0 && <button type="button" onClick={() => exportMissingCopiesExcel(missing, `stock-check-missing-${data.campus.code}-${data.closedAt ? new Date(data.closedAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : ''}.xlsx`)} className={ghostBtn}>Excel</button>}
                 {pendingMissing.length > 0 && <button type="button" disabled={selected.size === 0} onClick={() => setMarkingLost(true)} className="px-4 py-2.5 text-sm text-white bg-red-600 hover:bg-red-700 rounded-xl font-medium disabled:opacity-60">Mark selected lost ({selected.size})</button>}
               </div>
             </div>

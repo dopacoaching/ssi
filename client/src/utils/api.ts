@@ -31,8 +31,11 @@ api.interceptors.response.use(
       } catch (refreshErr) {
         queue.forEach((cb) => cb.reject(refreshErr));
         queue = [];
-        const isStudentPath = window.location.pathname.includes('/students/') || window.location.pathname.includes('/student/login');
-        window.location.href = isStudentPath ? '/student/login' : '/login';
+        // Staff pages also live under /students/:id, so decide by who was logged in.
+        const { store } = await import('../store');
+        const isStudent = store.getState().auth.user?.role === 'STUDENT'
+          || window.location.pathname.startsWith('/student/');
+        window.location.href = isStudent ? '/student/login' : '/login';
         return Promise.reject(err);
       } finally {
         refreshing = false;
