@@ -8,13 +8,12 @@ import { useStudents, Student } from '../hooks/useStudents';
 import { useBatchTests, BulkEntry } from '../hooks/useTests';
 import Layout from '../components/Layout';
 import { blockEnterSubmit } from '../utils/forms';
-import BatchCEEntryTab, { WorkingDaysChange } from './BatchCEEntryTab';
+import BatchCEEntryTab from './BatchCEEntryTab';
 
-type Tab = 'tests' | 'attendance' | 'notes';
+type Tab = 'tests' | 'attendance-notes';
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'tests',      label: 'Tests' },
-  { key: 'attendance', label: 'Attendance' },
-  { key: 'notes',      label: 'Notes' },
+  { key: 'tests',            label: 'Tests' },
+  { key: 'attendance-notes', label: 'Attendance & Notes' },
 ];
 
 // 'Math' is the base/canonical subject name (used for Monthly entry and CE
@@ -30,7 +29,6 @@ export default function BatchTestEntry() {
   const { submitting, bulkAdd } = useBatchTests();
 
   const [tab, setTab]                 = useState<Tab>('tests');
-  const [wdChange, setWdChange]       = useState<WorkingDaysChange | null>(null);
   const [batchId, setBatchId]         = useState('');
   const [isWeekly, setIsWeekly]       = useState(true);
   const [testType, setTestType]       = useState('Theory');
@@ -156,8 +154,7 @@ export default function BatchTestEntry() {
         </div>
 
         {/* Tabs stay mounted (hidden) so switching doesn't discard unsaved entries. */}
-        <div hidden={tab !== 'attendance'}><BatchCEEntryTab kind="attendance" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
-        <div hidden={tab !== 'notes'}><BatchCEEntryTab kind="notes" batches={visibleBatches} lastWorkingDaysChange={wdChange} onWorkingDaysChange={setWdChange} /></div>
+        <div hidden={tab !== 'attendance-notes'}><BatchCEEntryTab batches={visibleBatches} /></div>
 
         <form onSubmit={handleSubmit} onKeyDown={blockEnterSubmit} className="space-y-4" hidden={tab !== 'tests'}>
           {/* Config card */}

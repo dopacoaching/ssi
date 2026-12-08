@@ -21,6 +21,7 @@ export interface CERecord {
   workingDays: number;
   leaveDays: number;
   hasMedCert: boolean;
+  medCertDays: number;   // leave days covered by a medical certificate (resolved server-side)
   notesStatus: 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
   theoryScore: number;
   mcqScore: number;
@@ -48,7 +49,7 @@ export function useCE(studentId: string) {
 
   const upsert = useCallback(async (payload: {
     month: number; year: number;
-    leaveDays: number; hasMedCert: boolean;
+    leaveDays: number; medCertDays: number;
     notesStatus: 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
   }) => {
     const { data } = await api.post(`/students/${studentId}/ce`, payload);
@@ -64,17 +65,19 @@ export function useCE(studentId: string) {
 }
 
 export type NotesStatus = 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
-export type BatchCEKind = 'attendance' | 'notes';
-
 export interface BatchCEMonth {
   workingDays: number | null;
   isLocked: boolean;
-  records: { studentId: string; leaveDays: number; hasMedCert: boolean; notesStatus: NotesStatus }[];
+  records: { studentId: string; leaveDays: number; medCertDays: number; notesStatus: NotesStatus }[];
 }
 
-export type BatchCEEntry =
-  | { studentId: string; leaveDays: number; hasMedCert: boolean }
-  | { studentId: string; notesStatus: NotesStatus };
+// Attendance (leaveDays + medCertDays), notes, or both for one student.
+export interface BatchCEEntry {
+  studentId: string;
+  leaveDays?: number;
+  medCertDays?: number;
+  notesStatus?: NotesStatus;
+}
 
 export function useBatchCE() {
   const [submitting, setSubmitting] = useState(false);
@@ -86,7 +89,7 @@ export function useBatchCE() {
 
   const bulkSave = useCallback(async (
     batchId: string,
-    payload: { kind: BatchCEKind; month: number; year: number; entries: BatchCEEntry[] },
+    payload: { month: number; year: number; entries: BatchCEEntry[] },
   ): Promise<{ created: number; updated: number; skipped: number }> => {
     setSubmitting(true);
     try {

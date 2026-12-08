@@ -3,7 +3,7 @@ const studentModel = require('../models/studentModel');
 const testModel = require('../models/testModel');
 const mongoose = require('mongoose');
 const { BatchApproval, BatchWorkingDays, CERecord, Student } = require('../models/schemas');
-const { computeCE } = require('../utils/ceScoring');
+const { computeCE, resolveMedCertDays } = require('../utils/ceScoring');
 const { logAudit, logAuditMany } = require('../utils/audit');
 const { ok, created, badRequest, forbidden, notFound } = require('../views/response');
 
@@ -83,15 +83,16 @@ async function aggregateTestMarks(studentId, month, year) {
 
 // Builds the full CERecord payload for one student-month: aggregates that
 // month's test marks and computes every CE score server-side.
-async function buildCEPayload(studentId, m, y, { workingDays, leaveDays, hasMedCert, notesStatus }) {
-  // Derived percentage (rounded to a whole percent) kept for charts/at-risk alerts;
-  // the score itself is driven by leave days.
+async function buildCEPayload(studentId, m, y, { workingDays, leaveDays, medCertDays, notesStatus }) {
+  // Derived percentage (rounded to a whole percent) kept for charts/at-risk alerts.
+  // It counts actual presence, so medically certified leave still counts as absent;
+  // only the attendance score excuses certified days.
   const att = workingDays > 0 ? Math.round(((workingDays - leaveDays) / workingDays) * 100) : 100;
 
   const marks = await aggregateTestMarks(studentId, m, y);
   const mcqPct = marks.mcqMax > 0 ? (marks.mcqMarks / marks.mcqMax) * 100 : 0;
 
-  const scores = computeCE({ ...marks, mcqPct, leaveDays, hasMedCert, notesStatus });
+  const scores = computeCE({ ...marks, mcqPct, leaveDays, medCertDays, notesStatus });
 
   const payload = {
     month: m, year: y,
@@ -99,12 +100,32 @@ async function buildCEPayload(studentId, m, y, { workingDays, leaveDays, hasMedC
     attendancePct: att,
     workingDays,
     leaveDays,
-    hasMedCert,
+    medCertDays,
+    hasMedCert: medCertDays > 0,
     notesStatus,
     ...scores,
   };
   return { payload, scores };
 }
+
+// Parses certified leave days from a request. Accepts medCertDays (a number,
+// half-days allowed, at most leaveDays) or, from clients that predate it, the
+// old hasMedCert flag (true = every leave day certified).
+// Returns { value } or { error }.
+function parseMedCertDays(body, leave) {
+  const { medCertDays, hasMedCert } = body;
+  if (medCertDays == null || medCertDays === '') {
+    if (hasMedCert != null && typeof hasMedCert !== 'boolean') return { error: 'hasMedCert must be true or false' };
+    return { value: hasMedCert === true ? leave : 0 };
+  }
+  const med = Number(medCertDays);
+  if (!Number.isFinite(med) || med < 0) return { error: 'Medical certificate days must be a number of 0 or more' };
+  if (med > leave) return { error: `Medical certificate days (${med}) cannot exceed the leave days (${leave})` };
+  return { value: med };
+}
+
+// Adds medCertDays to records sent to clients, resolving legacy records.
+const withMedCertDays = (r) => ({ ...r, medCertDays: resolveMedCertDays(r) });
 
 async function list(req, res) {
   const student = await guardStudent(req, res);
@@ -117,7 +138,7 @@ async function list(req, res) {
   const approvalSet = new Set(approvals.map(a => `${a.year}-${a.month}`));
 
   const mapped = records.map(r => ({
-    ...r,
+    ...withMedCertDays(r),
     isApproved: approvalSet.has(`${r.year}-${r.month}`)
   }));
 
@@ -128,7 +149,7 @@ async function upsert(req, res) {
   const student = await guardStudent(req, res);
   if (!student) return;
 
-  const { month, year, leaveDays, hasMedCert = false, notesStatus } = req.body;
+  const { month, year, leaveDays, notesStatus } = req.body;
 
   if ([month, year, leaveDays, notesStatus].some(v => v == null)) {
     return badRequest(res, 'Missing required CE fields');
@@ -145,6 +166,8 @@ async function upsert(req, res) {
   // Half-days are allowed, so leave days may be fractional (e.g. 1.5).
   if (!Number.isFinite(leave) || leave < 0)
     return badRequest(res, 'Leave days must be a number of 0 or more');
+  const medParsed = parseMedCertDays(req.body, leave);
+  if (medParsed.error) return badRequest(res, medParsed.error);
 
   const now = new Date();
   if (y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1)) {
@@ -167,7 +190,7 @@ async function upsert(req, res) {
   }
 
   const { payload, scores } = await buildCEPayload(req.params.id, m, y, {
-    workingDays, leaveDays: leave, hasMedCert, notesStatus,
+    workingDays, leaveDays: leave, medCertDays: medParsed.value, notesStatus,
   });
 
   const existing = await ceModel.findOne(req.params.id, m, y);
@@ -235,7 +258,7 @@ async function batchMonth(req, res) {
   const students = await Student.find({ batchId, isActive: true }).select('_id').lean();
   const [records, wdRecord, approval] = await Promise.all([
     CERecord.find({ studentId: { $in: students.map(s => s._id) }, month: m, year: y })
-      .select('studentId leaveDays hasMedCert notesStatus').lean(),
+      .select('studentId leaveDays medCertDays hasMedCert notesStatus').lean(),
     BatchWorkingDays.findOne({ batchId, month: m, year: y }).lean(),
     BatchApproval.findOne({ batchId, month: m, year: y }).lean(),
   ]);
@@ -246,24 +269,21 @@ async function batchMonth(req, res) {
     records: records.map(r => ({
       studentId: String(r.studentId),
       leaveDays: r.leaveDays,
-      hasMedCert: !!r.hasMedCert,
+      medCertDays: resolveMedCertDays(r),
       notesStatus: r.notesStatus,
     })),
   });
 }
 
 // POST /batches/:batchId/ce/bulk
-// body: { kind: 'attendance' | 'notes', month, year, entries }
-//   attendance entries: { studentId, leaveDays, hasMedCert? }
-//   notes entries:      { studentId, notesStatus }
-// Only the given half of each CE record is changed. A student with no record
-// for the month gets the other half defaulted (notes → COMPLETE, leave → 0),
-// matching the single-student CE form's defaults.
+// body: { month, year, entries: [{ studentId, leaveDays?, medCertDays?, notesStatus? }] }
+// Each entry may carry attendance (leaveDays [+ medCertDays]), notes
+// (notesStatus) or both; only the halves given are changed. A student with no
+// record for the month gets a missing half defaulted (0 leave days / notes
+// COMPLETE), matching the single-student CE form's defaults.
+// (A legacy `kind` field and per-entry `hasMedCert` flag are still accepted.)
 async function bulkUpsert(req, res) {
-  const { kind, month, year, entries } = req.body;
-  if (kind !== 'attendance' && kind !== 'notes') {
-    return badRequest(res, "kind must be 'attendance' or 'notes'");
-  }
+  const { month, year, entries } = req.body;
   if (!Array.isArray(entries) || entries.length === 0) {
     return badRequest(res, 'No entries provided');
   }
@@ -285,24 +305,37 @@ async function bulkUpsert(req, res) {
 
   // Validate every entry up front — reject the whole request on any bad value.
   const seen = new Set();
+  const changes = new Map(); // studentId -> { attendance?: { leaveDays, medCertDays }, notesStatus? }
   for (const e of entries) {
     if (!e || typeof e.studentId !== 'string') return badRequest(res, 'Each entry needs a studentId');
     if (seen.has(e.studentId)) return badRequest(res, `Duplicate entry for student ${e.studentId}`);
     seen.add(e.studentId);
-    if (kind === 'attendance') {
+    const change = {};
+    const hasLeave = e.leaveDays != null && e.leaveDays !== '';
+    if (hasLeave) {
       const leave = Number(e.leaveDays);
-      if (e.leaveDays == null || e.leaveDays === '' || !Number.isFinite(leave) || leave < 0) {
+      if (!Number.isFinite(leave) || leave < 0) {
         return badRequest(res, `Invalid leave days for student ${e.studentId}`);
       }
       if (leave > workingDays) {
         return badRequest(res, `Leave days (${leave}) cannot exceed the ${workingDays} working days for ${MONTHS[m]} ${y}`);
       }
-      if (e.hasMedCert != null && typeof e.hasMedCert !== 'boolean') {
-        return badRequest(res, `hasMedCert must be true or false for student ${e.studentId}`);
-      }
-    } else if (!VALID_NOTES_STATUSES.has(e.notesStatus)) {
-      return badRequest(res, `notesStatus must be 'COMPLETE', 'PARTIAL', or 'INCOMPLETE' for student ${e.studentId}`);
+      const med = parseMedCertDays(e, leave);
+      if (med.error) return badRequest(res, `${med.error} for student ${e.studentId}`);
+      change.attendance = { leaveDays: leave, medCertDays: med.value };
+    } else if (e.medCertDays != null && e.medCertDays !== '') {
+      return badRequest(res, `Enter leave days along with medical certificate days for student ${e.studentId}`);
     }
+    if (e.notesStatus != null && e.notesStatus !== '') {
+      if (!VALID_NOTES_STATUSES.has(e.notesStatus)) {
+        return badRequest(res, `notesStatus must be 'COMPLETE', 'PARTIAL', or 'INCOMPLETE' for student ${e.studentId}`);
+      }
+      change.notesStatus = e.notesStatus;
+    }
+    if (!change.attendance && !change.notesStatus) {
+      return badRequest(res, `Entry for student ${e.studentId} has neither leave days nor a notes status`);
+    }
+    changes.set(e.studentId, change);
   }
 
   // Critical auth check: only active students of this batch may be written.
@@ -318,26 +351,18 @@ async function bulkUpsert(req, res) {
 
   let createdCount = 0, updatedCount = 0, skippedCount = 0;
   const audits = [];
-  const label = kind === 'attendance' ? 'attendance' : 'notes';
 
-  for (const e of entries) {
-    const student = studentById.get(e.studentId);
+  for (const [studentId, change] of changes) {
+    const student = studentById.get(studentId);
     if (!student) { skippedCount++; continue; }
-    const existing = existingByStudent.get(e.studentId);
+    const existing = existingByStudent.get(studentId);
 
-    const halves = kind === 'attendance'
-      ? {
-          leaveDays: Number(e.leaveDays),
-          hasMedCert: e.hasMedCert === true,
-          notesStatus: existing ? existing.notesStatus : 'COMPLETE',
-        }
-      : {
-          leaveDays: existing ? existing.leaveDays : 0,
-          hasMedCert: existing ? !!existing.hasMedCert : false,
-          notesStatus: e.notesStatus,
-        };
+    const attendance = change.attendance || (existing
+      ? { leaveDays: existing.leaveDays, medCertDays: resolveMedCertDays(existing) }
+      : { leaveDays: 0, medCertDays: 0 });
+    const notesStatus = change.notesStatus || (existing ? existing.notesStatus : 'COMPLETE');
 
-    const { payload, scores } = await buildCEPayload(e.studentId, m, y, { workingDays, ...halves });
+    const { payload, scores } = await buildCEPayload(studentId, m, y, { workingDays, ...attendance, notesStatus });
 
     let recordId;
     if (existing) {
@@ -345,10 +370,11 @@ async function bulkUpsert(req, res) {
       recordId = updated.id;
       updatedCount++;
     } else {
-      const rec = await ceModel.create({ studentId: e.studentId, ...payload });
+      const rec = await ceModel.create({ studentId, ...payload });
       recordId = rec.id;
       createdCount++;
     }
+    const label = [change.attendance && 'attendance', change.notesStatus && 'notes'].filter(Boolean).join(' & ');
     audits.push({
       action: existing ? 'UPDATE' : 'CREATE',
       entity: 'CERecord',
@@ -359,7 +385,7 @@ async function bulkUpsert(req, res) {
 
   logAuditMany(req, audits);
   return ok(res, { created: createdCount, updated: updatedCount, skipped: skippedCount },
-    `Bulk ${label} saved`);
+    'Attendance & notes saved');
 }
 
 module.exports = { list, upsert, remove, batchMonth, bulkUpsert };
