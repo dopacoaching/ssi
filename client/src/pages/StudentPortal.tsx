@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { avgAttendance, attendanceText, notesText, notesRecorded, attendanceRecorded, NOT_RECORDED } from '../utils/ceDisplay';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store';
@@ -50,7 +51,7 @@ export default function StudentPortal() {
     sortedRecords.map(r => ({
       name: `${MONTHS[r.month]} ${r.year}`,
       CE: Number(r.totalCE.toFixed(1)),
-      Attendance: Number(r.attendancePct.toFixed(1)),
+      Attendance: r.attendancePct == null ? null : Number(r.attendancePct.toFixed(1)),
     })),
   [sortedRecords]);
 
@@ -78,7 +79,7 @@ export default function StudentPortal() {
   [monthly]);
 
   const latestCE    = sortedRecords.length > 0 ? sortedRecords[sortedRecords.length - 1].totalCE : null;
-  const avgAtt      = sortedRecords.length > 0 ? sortedRecords.reduce((s, r) => s + r.attendancePct, 0) / sortedRecords.length : null;
+  const avgAtt      = avgAttendance(sortedRecords);
   const totalTests  = weekly.length + monthly.length;
   const bestSubject = subjectAvgData[0]?.subject ?? null;
 
@@ -189,22 +190,22 @@ export default function StudentPortal() {
                       <div className="flex-1">
                         <div className="flex justify-between items-end mb-2">
                           <p className="text-sm font-bold text-slate-700 dark:text-gray-200">{MONTHS[r.month]} Attendance</p>
-                          <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{r.attendancePct}%</p>
+                          <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400">{attendanceText(r)}</p>
                         </div>
                         <div className="w-full bg-slate-100 dark:bg-gray-700 h-2 rounded-full overflow-hidden">
-                          <div className="bg-emerald-500 h-full rounded-full transition-all" style={{ width: `${r.attendancePct}%` }} />
+                          <div className="bg-emerald-500 h-full rounded-full transition-all" style={{ width: `${attendanceRecorded(r) ? r.attendancePct : 0}%` }} />
                         </div>
                       </div>
                       <div className="sm:w-px sm:h-12 bg-slate-100 dark:bg-gray-700 hidden sm:block" />
                       <div className="flex items-center gap-4">
                         <p className="text-xs font-bold text-slate-400 dark:text-gray-500 uppercase">Notes Status</p>
-                        <span className="text-sm font-bold text-slate-700 dark:text-gray-200">{r.notesStatus}</span>
+                        <span className="text-sm font-bold text-slate-700 dark:text-gray-200">{notesText(r)}</span>
                       </div>
                     </div>
                   ))}
 
                   {/* Monthly working days vs leave taken */}
-                  {records.some(r => r.workingDays > 0) && (
+                  {records.some(r => r.workingDays > 0 && attendanceRecorded(r)) && (
                     <div className="mt-6 pt-6 border-t border-slate-100 dark:border-gray-700">
                       <p className="text-xs font-bold text-slate-400 dark:text-gray-500 uppercase tracking-widest mb-3">Working Days &amp; Leave</p>
                       <div className="overflow-x-auto">
@@ -218,7 +219,7 @@ export default function StudentPortal() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-gray-700">
-                            {records.filter(r => r.workingDays > 0).map(r => (
+                            {records.filter(r => r.workingDays > 0 && attendanceRecorded(r)).map(r => (
                               <tr key={r.id} className="text-slate-700 dark:text-gray-200">
                                 <td className="py-2.5 pr-4 font-semibold">{MONTHS[r.month]} {r.year}</td>
                                 <td className="py-2.5 px-4 text-center">{r.workingDays}</td>

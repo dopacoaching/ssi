@@ -17,12 +17,16 @@ export interface CERecord {
   mcqMarks: number;
   mcqMax: number;
   mcqPct: number;
-  attendancePct: number;
+  attendancePct: number | null;   // null = attendance not recorded yet
   workingDays: number;
   leaveDays: number;
   hasMedCert: boolean;
   medCertDays: number;   // leave days covered by a medical certificate (resolved server-side)
   notesStatus: 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
+  // false = the record exists only because a test was added; that part scores 0
+  // and should show "Not recorded". Missing (older records) = recorded.
+  attendanceRecorded?: boolean;
+  notesRecorded?: boolean;
   theoryScore: number;
   mcqScore: number;
   attendScore: number;
@@ -68,7 +72,8 @@ export type NotesStatus = 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE';
 export interface BatchCEMonth {
   workingDays: number | null;
   isLocked: boolean;
-  records: { studentId: string; leaveDays: number; medCertDays: number; notesStatus: NotesStatus }[];
+  // null = not recorded yet (the record exists only because a test was added)
+  records: { studentId: string; leaveDays: number | null; medCertDays: number | null; notesStatus: NotesStatus | null }[];
 }
 
 // Attendance (leaveDays + medCertDays), notes, or both for one student.

@@ -8,7 +8,6 @@ import { useStudents, Student } from '../hooks/useStudents';
 import { useAdmin } from '../hooks/useAdmin';
 import Layout from '../components/Layout';
 import EmptyState from '../components/EmptyState';
-import api from '../utils/api';
 import type { BatchReportStudent } from '../utils/exportUtils';
 import MonthMultiSelect from '../components/MonthMultiSelect';
 
@@ -20,7 +19,10 @@ export default function Students() {
   const [params, setParams] = useSearchParams();
   const selectedBatch = params.get('batch') || '';
 
-  const { batches, fetch: fetchBatches } = useBatches();
+  const {
+    batches, fetch: fetchBatches, transferStudents, setApproval,
+    fetchApprovals: loadApprovals, fetchWorkingDays: loadWorkingDays, saveWorkingDays,
+  } = useBatches();
   const { students, loading, fetchByBatch, create, updatePhoto, fetchBatchReport } = useStudents();
   const { teachers, fetchTeachers } = useAdmin();
 
@@ -71,11 +73,8 @@ export default function Students() {
 
     setTransferring(true);
     try {
-      const res = await api.post('/admin/batches/transfer', {
-        studentIds: selectedStudents,
-        targetBatchId: transferTargetBatch,
-      });
-      toast.success(res.data?.message || 'Students transferred');
+      const message = await transferStudents(selectedStudents, transferTargetBatch);
+      toast.success(message || 'Students transferred');
       setSelectedStudents([]);
       setTransferTargetBatch('');
       if (selectedBatch) {
@@ -95,34 +94,30 @@ export default function Students() {
 
   const fetchApprovals = useCallback(async (batchId: string) => {
     try {
-      const res = await api.get(`/admin/batches/${batchId}/approvals`);
+      const list = await loadApprovals(batchId);
       if (batchId !== selectedBatchRef.current) return;
-      setBatchApprovals(res.data.data || []);
+      setBatchApprovals(list);
     } catch {
       toast.error('Failed to load batch approvals');
     }
-  }, []);
+  }, [loadApprovals]);
 
   const fetchWorkingDays = useCallback(async (batchId: string) => {
     try {
-      const res = await api.get(`/admin/batches/${batchId}/working-days`);
+      const list = await loadWorkingDays(batchId);
       if (batchId !== selectedBatchRef.current) return;
-      setWorkingDaysList(res.data.data || []);
+      setWorkingDaysList(list);
     } catch {
       toast.error('Failed to load working days');
     }
-  }, []);
+  }, [loadWorkingDays]);
 
   async function handleSaveWorkingDays(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedBatch) return;
     setSavingWd(true);
     try {
-      await api.post(`/admin/batches/${selectedBatch}/working-days`, {
-        month: wdForm.month,
-        year: wdForm.year,
-        workingDays: Number(wdForm.workingDays),
-      });
+      await saveWorkingDays(selectedBatch, wdForm.month, wdForm.year, Number(wdForm.workingDays));
       toast.success('Working days saved');
       setWdForm({ ...wdForm, workingDays: '' });
       fetchWorkingDays(selectedBatch);
@@ -138,11 +133,7 @@ export default function Students() {
     if (!selectedBatch) return;
     setLocking(true);
     try {
-      await api.post(`/admin/batches/${selectedBatch}/approvals`, {
-        month: lockForm.month,
-        year: lockForm.year,
-        isApproved: true,
-      });
+      await setApproval(selectedBatch, lockForm.month, lockForm.year, true);
       toast.success('Batch month approved and locked successfully!');
       fetchApprovals(selectedBatch);
     } catch (err: any) {
@@ -156,11 +147,7 @@ export default function Students() {
     if (!selectedBatch) return;
     if (!window.confirm(`Are you sure you want to unlock ${MONTHS[month]} ${year} for this batch?`)) return;
     try {
-      await api.post(`/admin/batches/${selectedBatch}/approvals`, {
-        month,
-        year,
-        isApproved: false,
-      });
+      await setApproval(selectedBatch, month, year, false);
       toast.success('Batch month unlocked successfully!');
       fetchApprovals(selectedBatch);
     } catch (err: any) {

@@ -45,7 +45,11 @@ export function useLibrary() {
 
   const updateCatalogSettings = useCallback(async (
     campusId: string,
-    payload: { shelfLocations?: string[]; categories?: string[] },
+    payload: {
+      shelfLocations?: string[]; categories?: string[];
+      // Lists as loaded: the server then applies only the diff, keeping entries added meanwhile.
+      original?: { shelfLocations?: string[]; categories?: string[] };
+    },
   ) => {
     const { data } = await api.patch(`/library/campuses/${campusId}/catalog-settings`, payload);
     return data.data as Campus;

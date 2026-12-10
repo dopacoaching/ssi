@@ -4,6 +4,10 @@ const userModel = require('../models/userModel');
 const studentModel = require('../models/studentModel');
 const { ok, badRequest, unauthorized } = require('../views/response');
 const { logAudit, logFailedLogin } = require('../utils/audit');
+const { User, Student } = require('../models/schemas');
+const { isLocked, recordFailure, clearFailures } = require('../utils/loginLock');
+
+const tooMany = (res, message) => res.status(429).json({ success: false, message });
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -25,9 +29,10 @@ function signTokens(u) {
     name: u.name || u.fullName, 
     batchIds: u.batchIds || (u.batchId ? [u.batchId] : []),
     libraryCampusId: u.libraryCampusId || null,
+    tv: u.tokenVersion || 0,
   };
-  const accessToken  = jwt.sign(payload, process.env.JWT_SECRET,         { expiresIn: '15m' });
-  const refreshToken = jwt.sign({ id: u.id, isStudent: !u.role || u.role === 'STUDENT' }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d' });
+  const accessToken = jwt.sign(payload, process.env.JWT_SECRET,         { expiresIn: '15m' });
+  const refreshToken = jwt.sign({ id: u.id, isStudent: !u.role || u.role === 'STUDENT', tv: u.tokenVersion || 0 }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d' });
   return { accessToken, refreshToken };
 }
 
@@ -60,11 +65,19 @@ async function login(req, res) {
     return unauthorized(res, 'Invalid credentials');
   }
 
+  const Model = email ? User : Student;
+  if (isLocked(account)) {
+    logFailedLogin(email || regNumber, 'Account temporarily locked');
+    return tooMany(res, 'Too many failed attempts. Try again later.');
+  }
+
   const match = await bcrypt.compare(password, account.password);
   if (!match) {
     logFailedLogin(email || regNumber, 'Wrong password');
+    await recordFailure(Model, account.id).catch((e) => console.error('[auth] lockout', e.message));
     return unauthorized(res, 'Invalid credentials');
   }
+  await clearFailures(Model, account).catch((e) => console.error('[auth] lockout reset', e.message));
 
   const { accessToken, refreshToken } = signTokens(account);
 
@@ -104,12 +117,14 @@ async function refresh(req, res) {
 
   let account = null;
   if (payload.isStudent) {
-    account = await studentModel.findById(payload.id);
+    account = await studentModel.findForAuth(payload.id);
   } else {
     account = await userModel.findById(payload.id);
   }
-  
+
   if (!account || !account.isActive) return unauthorized(res, 'Account not found');
+  // Revoked by a password change / deactivation (missing = 0 keeps old sessions valid).
+  if ((account.tokenVersion || 0) !== (payload.tv || 0)) return unauthorized(res, 'Session expired');
 
   const { accessToken, refreshToken } = signTokens(account);
   res.cookie('accessToken',  accessToken,  { ...COOKIE_OPTS, maxAge: 15 * 60 * 1000 });

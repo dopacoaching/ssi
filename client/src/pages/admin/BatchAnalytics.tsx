@@ -41,7 +41,7 @@ export default function BatchAnalytics() {
   const ceChartData = useMemo(() => data?.ceMonthly.map(m => ({
     name: `${MONTHS[m.month]} ${m.year}`,
     avgCE: Number(m.avgCE.toFixed(1)),
-    avgAtt: Number(m.avgAttendance.toFixed(1)),
+    avgAtt: m.avgAttendance == null ? null : Number(m.avgAttendance.toFixed(1)),
   })) ?? [], [data]);
 
   const subjectChartData = useMemo(() => data
@@ -169,7 +169,7 @@ export default function BatchAnalytics() {
                           </div>
                           <div className="text-right">
                             <p className="text-xs font-semibold text-red-600 dark:text-red-400">CE {s.avgCE.toFixed(1)}</p>
-                            {s.avgAttendance < 90 && <p className="text-xs text-amber-600 dark:text-amber-400">{s.avgAttendance.toFixed(0)}% att.</p>}
+                            {s.avgAttendance != null && s.avgAttendance < 90 && <p className="text-xs text-amber-600 dark:text-amber-400">{s.avgAttendance.toFixed(0)}% att.</p>}
                           </div>
                         </Link>
                       ))}

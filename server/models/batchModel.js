@@ -1,4 +1,4 @@
-const { Batch, Student, normalize } = require('./schemas');
+const { Batch, Student, User, normalize } = require('./schemas');
 const { orNotFound } = require('../utils/errors');
 const campusModel = require('./campusModel');
 
@@ -13,13 +13,21 @@ async function activeCounts(batchIds) {
   return (id) => ({ students: map.get(String(id)) || 0 });
 }
 
-// Adds `campusId` (string|null) and `campus` ({id,name,code}|null) to normalised batches.
+// Adds `campusId` (string|null), `campus` ({id,name,code}|null), `classTeacherId` and
+// `classTeacherName` (string|null) to normalised batches.
 async function withCampus(batches) {
   const campuses = await campusModel.summariesByIds(batches.map((b) => b.campusId));
+  const teacherIds = [...new Set(batches.map((b) => b.classTeacherId).filter(Boolean).map(String))];
+  const teachers = teacherIds.length
+    ? await User.find({ _id: { $in: teacherIds } }).select('name').lean()
+    : [];
+  const teacherName = new Map(teachers.map((u) => [String(u._id), u.name]));
   return batches.map((b) => ({
     ...b,
     campusId: b.campusId || null,
     campus: (b.campusId && campuses.get(String(b.campusId))) || null,
+    classTeacherId: b.classTeacherId || null,
+    classTeacherName: (b.classTeacherId && teacherName.get(String(b.classTeacherId))) || null,
   }));
 }
 

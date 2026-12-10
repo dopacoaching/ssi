@@ -50,13 +50,19 @@ function computeNotesScore(notesStatus) {
   return 0.0;
 }
 
+// A record created before a teacher entered attendance/notes (e.g. when a test
+// is added) has attendanceRecorded / notesRecorded = false: that part scores 0
+// until entered. Records without the flags (all older data) count as recorded.
+const isRecorded = (flag) => flag !== false;
+
 function computeCE(data) {
   const theoryScore = computeTheoryScore(data);
   const mcqScore    = data.mcqMax > 0 ? computeMCQScore(data.mcqPct) : 0;
-  const attendScore = computeAttendanceScore(data.leaveDays, resolveMedCertDays(data));
-  const notesScore  = computeNotesScore(data.notesStatus);
+  const attendScore = isRecorded(data.attendanceRecorded)
+    ? computeAttendanceScore(data.leaveDays, resolveMedCertDays(data)) : 0;
+  const notesScore  = isRecorded(data.notesRecorded) ? computeNotesScore(data.notesStatus) : 0;
   const totalCE     = theoryScore + mcqScore + attendScore + notesScore;
   return { theoryScore, mcqScore, attendScore, notesScore, totalCE };
 }
 
-module.exports = { computeCE, resolveMedCertDays, computeAttendanceScore };
+module.exports = { computeCE, resolveMedCertDays, computeAttendanceScore, isRecorded };

@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
+import { avgAttendance, attendanceText, notesText, notesRecorded, attendanceRecorded, NOT_RECORDED } from '../utils/ceDisplay';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
@@ -12,6 +13,7 @@ import CEForm from './CEForm';
 import StudentPortal from './StudentPortal';
 import DeactivateStudentModal from '../components/DeactivateStudentModal';
 import EmptyState from '../components/EmptyState';
+import StudentTabletCard from '../components/StudentTabletCard';
 const loadExportUtils = () => import('../utils/exportUtils');
 import MonthMultiSelect from '../components/MonthMultiSelect';
 import {
@@ -529,6 +531,7 @@ export default function StudentDetail() {
                 )}
               </div>
             )}
+            {isStaff && id && <div className="mb-4"><StudentTabletCard studentId={id} /></div>}
             {/* Quick Stats */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {user?.role === 'ADMIN' && (
@@ -553,14 +556,14 @@ export default function StudentDetail() {
                 <p className="text-xs text-gray-400 dark:text-gray-500 font-bold uppercase tracking-wider mb-1">Attendance Rate</p>
                 <div className="flex items-end gap-2">
                   <p className="text-3xl font-bold text-emerald-600 dark:text-emerald-400">
-                    {records.length > 0 ? (records.reduce((a, r) => a + r.attendancePct, 0) / records.length).toFixed(0) : '—'}
+                    {avgAttendance(records) != null ? avgAttendance(records)!.toFixed(0) : '—'}
                   </p>
                   <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">%</p>
                 </div>
                 <div className="w-full bg-gray-100 dark:bg-gray-700 h-1.5 rounded-full mt-3 overflow-hidden">
                   <div 
                     className="bg-emerald-500 h-full rounded-full transition-all duration-500" 
-                    style={{ width: `${records.length > 0 ? (records.reduce((a, r) => a + r.attendancePct, 0) / records.length) : 0}%` }}
+                    style={{ width: `${avgAttendance(records) ?? 0}%` }}
                   />
                 </div>
               </div>
@@ -884,14 +887,18 @@ export default function StudentDetail() {
                         {([['Theory', r.theoryScore, 10], ['MCQ', r.mcqScore, 5], ['Attend.', r.attendScore, 3], ['Notes', r.notesScore, 2]] as [string, number, number][]).map(([label, val, max]) => (
                           <div key={label} className="bg-gray-50 dark:bg-gray-700/50 rounded-xl p-2.5 text-center">
                             <p className="text-xs text-gray-400 dark:text-gray-500 mb-1">{label}</p>
-                            <p className="font-semibold text-gray-700 dark:text-gray-200">{val.toFixed(1)}<span className="text-xs font-normal text-gray-400 dark:text-gray-500">/{max}</span></p>
+                            {(label === 'Attend.' && !attendanceRecorded(r)) || (label === 'Notes' && !notesRecorded(r)) ? (
+                              <p className="text-xs font-medium text-amber-600 dark:text-amber-400 py-0.5" title="Counts as 0 until entered">{NOT_RECORDED}</p>
+                            ) : (
+                              <p className="font-semibold text-gray-700 dark:text-gray-200">{val.toFixed(1)}<span className="text-xs font-normal text-gray-400 dark:text-gray-500">/{max}</span></p>
+                            )}
                             {label === 'MCQ' && r.mcqMax > 0 && (
                               <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{r.mcqMarks}/{r.mcqMax}</p>
                             )}
                           </div>
                         ))}
                       </div>
-                      {r.workingDays > 0 && (
+                      {r.workingDays > 0 && attendanceRecorded(r) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
                           <span>Working days: <span className="font-semibold text-gray-700 dark:text-gray-200">{r.workingDays}</span></span>
                           <span>Leave taken: <span className="font-semibold text-gray-700 dark:text-gray-200">{r.leaveDays}</span></span>

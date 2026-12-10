@@ -44,6 +44,13 @@ async function createPayment({ campus, studentId, allocations, total, note, user
   const existingFor = async (session) => {
     const ex = await Payment.findOne({ campusId, requestId }).session(session || null).lean();
     if (!ex) return null;
+    // A voided receipt took no money, so it must not answer a retry as "already recorded". The
+    // unique (campusId, requestId) index would also block a new insert, so ask for a new request.
+    if (ex.voided) {
+      const err = new Error('The payment recorded for this request was voided — please submit the payment again as a new request');
+      err.status = 409;   // not a CirculationError: that would be flattened to 400
+      throw err;
+    }
     // A genuine retry carries the same student, total and allocations; anything else reusing the
     // id is a different payment and must not be answered with the old receipt.
     const sig = (list) => list.map((a) => `${String(a.chargeId)}:${fine.round2(a.amount)}`).sort().join('|');

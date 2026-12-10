@@ -1,6 +1,24 @@
 const { AuditLog } = require('../models/schemas');
 
-async function logAudit(req, action, entity, entityId, description) {
+// On Vercel the function can freeze right after the response, dropping
+// fire-and-forget writes; waitUntil keeps it alive until they finish.
+// Optional so local dev works without the package.
+let vercelWaitUntil = null;
+try { ({ waitUntil: vercelWaitUntil } = require('@vercel/functions')); } catch (_) { /* local dev */ }
+
+function keepAlive(promise) {
+  if (vercelWaitUntil) {
+    try { vercelWaitUntil(promise); } catch (_) { /* no request context */ }
+  }
+  return promise;
+}
+
+function logAudit(...args) { return keepAlive(writeAudit(...args)); }
+function logAuditMany(...args) { return keepAlive(writeAuditMany(...args)); }
+function logError(...args) { return keepAlive(writeError(...args)); }
+function logFailedLogin(...args) { return keepAlive(writeFailedLogin(...args)); }
+
+async function writeAudit(req, action, entity, entityId, description) {
   try {
     await AuditLog.create({
       userId:   req.user?.id   ?? null,
@@ -18,7 +36,7 @@ async function logAudit(req, action, entity, entityId, description) {
 
 // Batched variant: entries = [{ action, entity, entityId, description }].
 // Same fields as logAudit; errors are swallowed.
-async function logAuditMany(req, entries) {
+async function writeAuditMany(req, entries) {
   if (!entries || entries.length === 0) return;
   try {
     const docs = entries.map((e) => ({
@@ -36,7 +54,7 @@ async function logAuditMany(req, entries) {
   }
 }
 
-async function logError(req, statusCode, message) {
+async function writeError(req, statusCode, message) {
   try {
     const method = req?.method || '';
     const path   = req?.originalUrl || '';
@@ -54,7 +72,7 @@ async function logError(req, statusCode, message) {
   }
 }
 
-async function logFailedLogin(identifier, reason) {
+async function writeFailedLogin(identifier, reason) {
   try {
     await AuditLog.create({
       userId:   null,

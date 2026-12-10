@@ -92,9 +92,17 @@ const findById = async (id, { withBatch = false } = {}) => {
   return normalize(student);
 };
 
+const AUTH_FIELDS = `${BASE_FIELDS} password role tokenVersion failedLogins lockUntil`;
+
 const findByRegNumber = async (regNumber) => {
   const student = await Student.findOne({ regNumber, isActive: true })
-    .select(`${BASE_FIELDS} password role`).lean();
+    .select(AUTH_FIELDS).lean();
+  return normalize(student);
+};
+
+// Auth-only lookup (includes tokenVersion); used by token refresh.
+const findForAuth = async (id) => {
+  const student = await Student.findOne({ _id: id }).select(AUTH_FIELDS).lean();
   return normalize(student);
 };
 
@@ -115,14 +123,20 @@ const create = (data) =>
     return normalize(obj);
   });
 
+// A password change or deactivation revokes existing refresh tokens (tokenVersion bump)
+// and clears any login lockout when the password changes.
 const update = async (id, data) => {
-  const doc = await Student.findByIdAndUpdate(id, data, { new: true })
+  const set = { ...data };
+  const revoke = set.password !== undefined || set.isActive === false;
+  if (set.password !== undefined) { set.failedLogins = 0; set.lockUntil = null; }
+  const upd = revoke ? { $set: set, $inc: { tokenVersion: 1 } } : set;
+  const doc = await Student.findByIdAndUpdate(id, upd, { new: true })
     .select(BASE_FIELDS).lean();
   return orNotFound('Student')(normalize(doc));
 };
 
 const softDelete = (id) =>
-  Student.findByIdAndUpdate(id, { isActive: false }, { new: true })
+  Student.findByIdAndUpdate(id, { $set: { isActive: false }, $inc: { tokenVersion: 1 } }, { new: true })
     .select('_id').lean().then(normalize).then(orNotFound('Student'));
 
 const findBatchReport = async (batchId) => {
@@ -156,11 +170,11 @@ const findAllWithLatestCE = async (batchIds) => {
   const students = await Student.find(where)
     .select(BASE_FIELDS).sort({ batchId: 1, regNumber: 1 }).lean();
   await attachBatch(students);
-  await attachCE(students, { fields: 'totalCE attendancePct month year', limit: 2 });
+  await attachCE(students, { fields: 'totalCE attendancePct attendanceRecorded notesRecorded month year', limit: 2 });
   return normalize(students);
 };
 
 module.exports = {
-  findByBatch, findById, findByRegNumber, findAllActive, create, update,
+  findByBatch, findById, findByRegNumber, findForAuth, findAllActive, create, update,
   softDelete, findBatchReport, search, findAllWithLatestCE,
 };

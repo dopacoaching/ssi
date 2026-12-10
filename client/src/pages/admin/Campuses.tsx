@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useCampuses, Campus, LibrarySettings } from '../../hooks/useCampuses';
+import { useStaff } from '../../hooks/useStaff';
 import Layout from '../../components/Layout';
 import ConfirmModal from '../../components/ConfirmModal';
 import EmptyState from '../../components/EmptyState';
@@ -18,11 +19,13 @@ interface CampusForm {
   openingHours: string;
   shelfLocations: string[];
   categories: string[];
+  tabCutoffTime: string;
+  principalUserId: string;
 }
 
 const emptyForm: CampusForm = {
   name: '', code: '', libraryName: '', receiptAddress: '', receiptPhone: '', openingHours: '',
-  shelfLocations: [], categories: [],
+  shelfLocations: [], categories: [], tabCutoffTime: '21:00', principalUserId: '',
 };
 
 interface RulesForm { loanDays: string; finePerDay: string; maxBooks: string; maxRenewals: string; fineBlockThreshold: string }
@@ -37,6 +40,9 @@ function rulesToForm(s: LibrarySettings): RulesForm {
 export default function Campuses() {
   const { campuses, settings, loading, fetchCampuses, createCampus, updateCampus, fetchSettings, updateSettings } = useCampuses();
 
+  const { staff, fetchStaff } = useStaff();
+  const principalChoices = staff.filter((u) => u.role === 'TEACHER' && u.isActive);
+
   const [rules, setRules] = useState<RulesForm | null>(null);
   const [rulesSaving, setRulesSaving] = useState(false);
 
@@ -50,8 +56,9 @@ export default function Campuses() {
 
   useEffect(() => {
     fetchCampuses().catch(() => toast.error('Failed to load campuses'));
+    fetchStaff().catch(() => {});
     fetchSettings().then((s) => setRules(rulesToForm(s))).catch(() => toast.error('Failed to load library rules'));
-  }, [fetchCampuses, fetchSettings]);
+  }, [fetchCampuses, fetchSettings, fetchStaff]);
 
   function openCreate() {
     setEditId(null);
@@ -65,6 +72,7 @@ export default function Campuses() {
       name: c.name, code: c.code, libraryName: c.libraryName, receiptAddress: c.receiptAddress,
       receiptPhone: c.receiptPhone, openingHours: c.openingHours,
       shelfLocations: [...c.shelfLocations], categories: [...c.categories],
+      tabCutoffTime: c.tabCutoffTime || '21:00', principalUserId: c.principalUserId ?? '',
     });
     setShowForm(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -77,11 +85,12 @@ export default function Campuses() {
     setSaving(true);
     try {
       if (editId) {
-        const { code: _code, ...rest } = form;
-        await updateCampus(editId, rest);
+        const { code: _code, principalUserId, ...rest } = form;
+        await updateCampus(editId, { ...rest, principalUserId: principalUserId || null });
         toast.success('Campus updated');
       } else {
-        await createCampus({ ...form, code: form.code.trim().toUpperCase() });
+        const { principalUserId, ...rest } = form;
+        await createCampus({ ...rest, code: form.code.trim().toUpperCase(), ...(principalUserId ? { principalUserId } : {}) });
         toast.success('Campus created');
       }
       closeForm();
@@ -216,6 +225,25 @@ export default function Campuses() {
                   className={inputCls} placeholder="e.g. Mon–Sat 9am–5pm" />
               </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>Tablet return cutoff (IST)</label>
+                <input type="time" required value={form.tabCutoffTime}
+                  onChange={(e) => setForm({ ...form, tabCutoffTime: e.target.value })} className={inputCls} />
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">Tablets not collected by this time raise an alert.</p>
+              </div>
+              <div>
+                <label className={labelCls}>Principal (gets tablet alerts)</label>
+                <select value={form.principalUserId} onChange={(e) => setForm({ ...form, principalUserId: e.target.value })} className={inputCls}>
+                  <option value="">None</option>
+                  {principalChoices.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  {form.principalUserId && !principalChoices.some((u) => u.id === form.principalUserId) && (
+                    <option value={form.principalUserId}>{campuses.find((c) => c.id === editId)?.principalName || 'Current principal'}</option>
+                  )}
+                </select>
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">All admins are always alerted too.</p>
+              </div>
+            </div>
             <TagListEditor label="Shelf locations" values={form.shelfLocations}
               onChange={(v) => setForm({ ...form, shelfLocations: v })} placeholder="e.g. Rack A1" />
             <TagListEditor label="Categories" values={form.categories}
@@ -272,7 +300,11 @@ export default function Campuses() {
                         </span>
                       ))}
                 </div>
-                <p className="text-xs text-gray-400 dark:text-gray-500 mt-2.5">
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-2.5">
+                  Tablet cutoff <span className="font-mono">{c.tabCutoffTime || '21:00'}</span>
+                  {c.principalName ? <> &middot; Principal: {c.principalName}</> : null}
+                </p>
+                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
                   {c.shelfLocations.length} shelf location{c.shelfLocations.length === 1 ? '' : 's'} &middot; {c.categories.length} categor{c.categories.length === 1 ? 'y' : 'ies'}
                 </p>
                 <div className="flex gap-4 mt-3">

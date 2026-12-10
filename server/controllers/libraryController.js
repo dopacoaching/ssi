@@ -2,7 +2,8 @@ const mongoose = require('mongoose');
 const campusModel = require('../models/campusModel');
 const librarySettingsModel = require('../models/librarySettingsModel');
 const { assertCampusAccess } = require('../middleware/libraryScope');
-const { cleanStringList } = require('../utils/validation');
+const { cleanStringList, MAX_LIST_ENTRIES } = require('../utils/validation');
+const { listKey } = require('../utils/catalogValidation');
 const { logAudit, logError } = require('../utils/audit');
 const { ok, badRequest, forbidden, notFound } = require('../views/response');
 
@@ -50,7 +51,46 @@ async function updateCatalogSettings(req, res) {
   }
   if (Object.keys(data).length === 0) return badRequest(res, 'No fields to update');
 
-  const updated = await campusModel.update(id, data);
+  // Optional `original`: the lists as the client loaded them. When given, only the client's diff
+  // (entries it removed / added) is applied on top of the CURRENT stored list, so entries added
+  // meanwhile (e.g. by a bulk import) survive. Without it the full list replaces the stored one.
+  const original = body.original && typeof body.original === 'object' ? body.original : {};
+  const originals = {};
+  for (const f of Object.keys(data)) {
+    if (original[f] === undefined) continue;
+    const r = cleanStringList(original[f], `original ${f}`);
+    if (r.error) return badRequest(res, r.error);
+    originals[f] = r.value;
+  }
+
+  let current = existing;
+  let updated = null;
+  for (let attempt = 0; attempt < 3 && !updated; attempt++) {
+    const set = { ...data };
+    for (const f of Object.keys(originals)) {
+      const nextKeys = new Set(data[f].map(listKey));
+      const origKeys = new Set(originals[f].map(listKey));
+      const kept = current[f].filter((v) => origKeys.has(listKey(v)) ? nextKeys.has(listKey(v)) : true);
+      const keptKeys = new Set(kept.map(listKey));
+      const added = data[f].filter((v) => !origKeys.has(listKey(v)) && !keptKeys.has(listKey(v)));
+      set[f] = [...kept, ...added];
+      if (set[f].length > MAX_LIST_ENTRIES) return badRequest(res, `${f} can have at most ${MAX_LIST_ENTRIES} entries`);
+    }
+    const expected = {};
+    for (const f of Object.keys(originals)) expected[f] = current[f];
+    if (Object.keys(expected).length === 0) {
+      updated = await campusModel.update(id, set);
+    } else {
+      updated = await campusModel.updateIfUnchanged(id, set, expected);
+      if (!updated) {
+        current = await campusModel.findById(id);   // changed concurrently: re-merge on fresh state
+        if (!current || !current.isActive) return notFound(res, 'Campus not found');
+      }
+    }
+    if (updated) Object.assign(data, Object.fromEntries(Object.keys(originals).map((f) => [f, set[f]])));
+  }
+  if (!updated) return res.status(409).json({ success: false, message: 'Settings changed while saving — please reload and try again' });
+
   const changes = Object.keys(data)
     .filter((f) => JSON.stringify(data[f]) !== JSON.stringify(existing[f]))
     .map((f) => `${f} updated (${existing[f].length} -> ${data[f].length} entries)`);

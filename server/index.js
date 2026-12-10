@@ -53,6 +53,8 @@ app.use('/api',        require('./routes/ce'));
 app.use('/api',        require('./routes/tests'));
 app.use('/api',        require('./routes/remarks'));
 app.use('/api/admin',  require('./routes/admin'));
+app.use('/api/tabs',   require('./routes/tabs'));
+app.use('/api/notifications', require('./routes/notifications'));
 
 // Serve static files only when running as a monolith (not on Vercel)
 if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {

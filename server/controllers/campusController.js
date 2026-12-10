@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const userModel = require('../models/userModel');
+const { isValidCutoff } = require('../services/tabService');
 const campusModel = require('../models/campusModel');
 const librarySettingsModel = require('../models/librarySettingsModel');
 const { Loan, Charge, StockCheck } = require('../models/schemas');
@@ -110,6 +112,22 @@ async function updateCampus(req, res) {
     if (typeof body.isActive !== 'boolean') return badRequest(res, 'isActive must be a boolean');
     data.isActive = body.isActive;
   }
+  if (body.tabCutoffTime !== undefined) {
+    if (!isValidCutoff(body.tabCutoffTime)) return badRequest(res, 'Tablet cutoff time must be HH:MM (24-hour)');
+    data.tabCutoffTime = body.tabCutoffTime;
+  }
+  if (body.principalUserId !== undefined) {
+    if (body.principalUserId === null || body.principalUserId === '') {
+      data.principalUserId = null;
+    } else {
+      if (typeof body.principalUserId !== 'string' || !mongoose.isValidObjectId(body.principalUserId)) return badRequest(res, 'Invalid principal');
+      const user = await userModel.findById(body.principalUserId);
+      if (!user || !user.isActive || !['ADMIN', 'TEACHER'].includes(user.role)) {
+        return badRequest(res, 'Principal must be an active admin or teacher');
+      }
+      data.principalUserId = body.principalUserId;
+    }
+  }
   if (Object.keys(data).length === 0) return badRequest(res, 'No fields to update');
 
   if (data.name && data.name.toLowerCase() !== existing.name.toLowerCase()) {
@@ -152,6 +170,12 @@ async function updateCampus(req, res) {
   }
   if (data.isActive !== undefined && data.isActive !== existing.isActive) {
     changes.push(data.isActive ? 'reactivated' : 'deactivated');
+  }
+  if (data.tabCutoffTime !== undefined && data.tabCutoffTime !== existing.tabCutoffTime) {
+    changes.push(`tablet cutoff ${existing.tabCutoffTime} -> ${data.tabCutoffTime}`);
+  }
+  if (data.principalUserId !== undefined && String(data.principalUserId || '') !== String(existing.principalUserId || '')) {
+    changes.push(`principal ${existing.principalUserId ? 'changed' : 'set'}${data.principalUserId ? ` to "${updated.principalName}"` : ' cleared'}`);
   }
   await logAudit(req, 'UPDATE', 'Campus', existing.id,
     `Updated campus "${existing.name}" (${existing.code}): ${changes.join(', ') || 'no changes'}`);

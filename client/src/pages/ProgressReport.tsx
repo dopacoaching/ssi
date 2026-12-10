@@ -243,9 +243,9 @@ export default function ProgressReport() {
                           <tr key={r.id}>
                             <td className={`${tdCls} text-left font-medium`}>{MONTHS[r.month]} {r.year}</td>
                             <td className={tdCls}>{r.theoryScore.toFixed(1)}</td>
-                            <td className={tdCls}>{r.notesScore.toFixed(1)}</td>
+                            <td className={tdCls}>{r.notesRecorded === false ? '—' : r.notesScore.toFixed(1)}</td>
                             <td className={tdCls}>{r.mcqScore.toFixed(1)}</td>
-                            <td className={tdCls}>{r.attendScore.toFixed(1)}</td>
+                            <td className={tdCls}>{r.attendanceRecorded === false ? '—' : r.attendScore.toFixed(1)}</td>
                             <td className={`${tdCls} font-bold text-indigo-700`}>{r.totalCE.toFixed(1)}</td>
                           </tr>
                         ))}

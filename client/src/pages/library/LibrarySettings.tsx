@@ -34,7 +34,10 @@ export default function LibrarySettings() {
     if (!campusId) return;
     setSaving(true);
     try {
-      await updateCatalogSettings(campusId, { shelfLocations: shelves, categories });
+      await updateCatalogSettings(campusId, {
+        shelfLocations: shelves, categories,
+        original: { shelfLocations: campus?.shelfLocations ?? [], categories: campus?.categories ?? [] },
+      });
       await fetchMe();
       toast.success('Library settings saved');
     } catch (e: any) {

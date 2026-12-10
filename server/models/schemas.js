@@ -54,6 +54,9 @@ const userSchema = new Schema({
   batchIds: { type: [{ type: ObjectId, ref: 'Batch' }], default: [] },
   isActive: { type: Boolean, default: true },
   libraryCampusId: { type: ObjectId, ref: 'Campus', default: null },
+  tokenVersion:  { type: Number, default: 0 },   // bumped to revoke all refresh tokens
+  failedLogins:  { type: Number, default: 0 },
+  lockUntil:     { type: Date, default: null },
 }, { ...timestamps, collection: 'User' });
 userSchema.index({ libraryCampusId: 1 }, { name: 'libraryCampusId_1' });
 
@@ -67,6 +70,8 @@ const campusSchema = new Schema({
   shelfLocations: { type: [String], default: [] },
   categories:     { type: [String], default: [] },
   isActive:       { type: Boolean, default: true },
+  tabCutoffTime:   { type: String, default: '21:00' },          // 'HH:MM' 24h IST
+  principalUserId: { type: ObjectId, ref: 'User', default: null },
 }, { ...timestamps, collection: 'Campus' });
 
 const librarySettingsSchema = new Schema({
@@ -317,6 +322,7 @@ const batchSchema = new Schema({
   year:     { type: Number, required: true },
   isActive: { type: Boolean, default: true },
   campusId: { type: ObjectId, ref: 'Campus', default: null },
+  classTeacherId: { type: ObjectId, ref: 'User', default: null },
 }, { ...timestamps, collection: 'Batch' });
 batchSchema.index({ campusId: 1 }, { name: 'campusId_1' });
 
@@ -349,6 +355,10 @@ const studentSchema = new Schema({
   batchId:   { type: ObjectId, ref: 'Batch', required: true },
   role:      { type: String, enum: ROLES, default: 'STUDENT' },
   isActive:  { type: Boolean, default: true },
+  isDayScholar: { type: Boolean, default: false },
+  tokenVersion: { type: Number, default: 0 },   // bumped to revoke all refresh tokens
+  failedLogins: { type: Number, default: 0 },
+  lockUntil:    { type: Date, default: null },
 }, { ...timestamps, collection: 'Student' });
 
 const ceRecordSchema = new Schema({
@@ -374,12 +384,16 @@ const ceRecordSchema = new Schema({
   mcqMarks:             { type: Number, default: 0 },
   mcqMax:               { type: Number, default: 100 },
   mcqPct:               { type: Number, required: true },
-  attendancePct:        { type: Number, required: true },
+  attendancePct:        { type: Number, default: null },     // null = attendance not recorded yet
   workingDays:          { type: Number, default: 0 },
   leaveDays:            { type: Number, default: 0 },
   hasMedCert:           { type: Boolean, default: false },  // derived: medCertDays > 0 (legacy records: only this flag)
   medCertDays:          { type: Number },                   // leave days covered by a medical certificate; absent on legacy records
   notesStatus:          { type: String, enum: NOTES_STATUSES, required: true },
+  // false while the record exists only because a test was added: that part
+  // scores 0 and shows "not recorded". Missing on older records = recorded.
+  attendanceRecorded:   { type: Boolean },
+  notesRecorded:        { type: Boolean },
   theoryScore:          { type: Number, required: true },
   mcqScore:             { type: Number, required: true },
   attendScore:          { type: Number, required: true },
@@ -426,6 +440,61 @@ const auditLogSchema = new Schema({
 }, { timestamps: { createdAt: true, updatedAt: false }, collection: 'audit_logs' });
 auditLogSchema.index({ entity: 1, entityId: 1, createdAt: -1 }, { name: 'entity_entityId_createdAt' });
 
+// ---------------------------------------------------------------------------
+// Tab Tracker
+// ---------------------------------------------------------------------------
+
+const TAB_STATUSES = ['ISSUED', 'COLLECTED'];
+
+const tabletSchema = new Schema({
+  assetTag:     { type: String, required: true, trim: true, uppercase: true },
+  serialNumber: { type: String, default: '' },
+  model:        { type: String, default: '' },
+  notes:        { type: String, default: '' },
+  studentId:    { type: ObjectId, ref: 'Student', default: null },
+  isActive:     { type: Boolean, default: true },
+}, { ...timestamps, collection: 'Tablet' });
+tabletSchema.index({ assetTag: 1 }, { unique: true, name: 'assetTag_1' });
+tabletSchema.index({ studentId: 1 }, {
+  unique: true, name: 'studentId_assigned_unique',
+  partialFilterExpression: { studentId: { $type: 'objectId' } },
+});
+
+const tabActorSchema = new Schema({ id: String, name: String }, { _id: false });
+
+const tabLogSchema = new Schema({
+  studentId:   { type: ObjectId, ref: 'Student', required: true },
+  tabletId:    { type: ObjectId, ref: 'Tablet', required: true },
+  assetTag:    { type: String, default: '' },
+  batchId:     { type: ObjectId, ref: 'Batch', required: true },
+  campusId:    { type: ObjectId, ref: 'Campus', default: null },
+  date:        { type: String, required: true },   // IST day of issue, YYYY-MM-DD
+  status:      { type: String, enum: TAB_STATUSES, default: 'ISSUED' },
+  issuedAt:    { type: Date, default: Date.now },
+  issuedBy:    { type: tabActorSchema, default: null },
+  collectedAt: { type: Date, default: null },
+  collectedBy: { type: tabActorSchema, default: null },
+  alertedAt:   { type: Date, default: null },
+  alertClaim:  { type: String, default: null },
+}, { ...timestamps, collection: 'TabLog' });
+tabLogSchema.index({ studentId: 1, date: 1 }, { unique: true, name: 'studentId_date_unique' });
+tabLogSchema.index({ status: 1, alertedAt: 1 }, { name: 'status_alertedAt' });
+tabLogSchema.index({ batchId: 1, date: 1 }, { name: 'batchId_date' });
+tabLogSchema.index({ tabletId: 1, status: 1 }, { name: 'tabletId_status' });
+
+const notificationSchema = new Schema({
+  userId:    { type: ObjectId, ref: 'User', required: true },
+  type:      { type: String, required: true },
+  title:     { type: String, required: true },
+  body:      { type: String, default: '' },
+  link:      { type: String, default: '' },
+  meta:      { type: Schema.Types.Mixed, default: {} },
+  dedupeKey: { type: String, required: true },
+  readAt:    { type: Date, default: null },
+}, { ...timestamps, collection: 'Notification', minimize: false });
+notificationSchema.index({ userId: 1, dedupeKey: 1 }, { unique: true, name: 'userId_dedupeKey' });
+notificationSchema.index({ userId: 1, readAt: 1, createdAt: -1 }, { name: 'userId_readAt_createdAt' });
+
 // Reuse a compiled model if it already exists (serverless hot-reload safety).
 const model = (name, schema) => mongoose.models[name] || mongoose.model(name, schema);
 
@@ -453,6 +522,9 @@ module.exports = {
   FinePeriod:       model('FinePeriod', finePeriodSchema),
   StockCheck:       model('StockCheck', stockCheckSchema),
   StockCheckScan:   model('StockCheckScan', stockCheckScanSchema),
+  Tablet:           model('Tablet', tabletSchema),
+  TabLog:           model('TabLog', tabLogSchema),
+  Notification:     model('Notification', notificationSchema),
   STOCK_CHECK_STATUSES,
   WAIVER_TYPES, WAIVER_STATUSES,
   COPY_STATUSES, LOAN_STATUSES, LOAN_CONDITIONS, CHARGE_TYPES, CHARGE_STATUSES,

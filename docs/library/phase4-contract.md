@@ -47,6 +47,8 @@ Indexes (schemas AND scripts/library-indexes.js): Payment `{campusId:1, receiptN
 - Approve (ADMIN): optional `amount` ≤ requested; ONE transaction: conditional `Waiver.findOneAndUpdate({_id, status:'PENDING'})` → APPROVED, apply `min(amount, current balance)` to Charge.waivedAmount (conditional on balance > 0; if balance is 0 → 400 "Nothing left to waive", waiver stays PENDING). approvedAmount stores the applied amount. Reject (ADMIN, note*): PENDING → REJECTED.
 - FinePeriod create (ADMIN, campusId*, from*, to*, reason*): insert period, then in ONE transaction create BULK waivers for every RETURNED loan of that campus with a LATE charge whose late window (dueDate, returnedAt-IST-date] overlaps the period: waiverAmount = min(overlapDays_newPeriodOnly_not_already_covered_by_other_active_periods × loan.finePerDay, charge balance); skip if 0. Apply to Charge.waivedAmount with status recompute. Response includes `{ period, appliedWaivers: n, totalWaived, paidNotRefunded: amount that could not be waived because already paid }`.
   - `GET /fine-periods/preview?campusId&from&to` returns the same numbers without writing + `openLoansAffected` count.
+  - Cap: a period affecting more than 2000 returned/lost loans is rejected (400, "use a shorter period") by both preview and create, so the single transaction stays within MongoDB limits.
+  - Payment idempotency: a retried `requestId` whose payment was voided returns 409 (use a new request id); it is not answered with the voided receipt.
 - FinePeriod cancel (ADMIN, reason*): sets `cancelled`; affects only live fines of loans not yet returned; existing BULK waivers stay.
 - Periods may be in the past or future; overlapping periods allowed (days counted once).
 
