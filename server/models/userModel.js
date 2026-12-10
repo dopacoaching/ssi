@@ -1,4 +1,5 @@
 const { User, normalize } = require('./schemas');
+const { clearAccount } = require('../utils/loginLock');
 const { orNotFound } = require('../utils/errors');
 const campusModel = require('./campusModel');
 
@@ -27,9 +28,12 @@ const findAll = () =>
 const update = (id, data) => {
   const set = { ...data };
   const revoke = set.password !== undefined || set.isActive === false;
-  if (set.password !== undefined) { set.failedLogins = 0; set.lockUntil = null; }
   const upd = revoke ? { $set: set, $inc: { tokenVersion: 1 } } : set;
-  return User.findByIdAndUpdate(id, upd, { new: true }).lean().then(normalize).then(orNotFound('User'));
+  return User.findByIdAndUpdate(id, upd, { new: true }).lean().then(normalize).then(orNotFound('User'))
+    .then(async (u) => {
+      if (set.password !== undefined) await clearAccount('User', id).catch((e) => console.error('[lock] clear', e.message));
+      return u;
+    });
 };
 
 // Client-facing staff shape (no password), with the library campus stitched on.

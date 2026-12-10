@@ -7,6 +7,8 @@ import ConfirmModal from '../../components/ConfirmModal';
 import { useTabs, TabletRow, TabletStatusFilter } from '../../hooks/useTabs';
 import { useStudents, Student } from '../../hooks/useStudents';
 import { useBatches } from '../../hooks/useBatches';
+import { useSelector } from 'react-redux';
+import { RootState } from '../../store';
 
 const inputCls = 'border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
 const labelCls = 'block text-xs text-gray-600 dark:text-gray-400 mb-1.5 font-medium';
@@ -59,6 +61,7 @@ interface FormState { assetTag: string; serialNumber: string; model: string; not
 const emptyForm: FormState = { assetTag: '', serialNumber: '', model: '', notes: '', student: null };
 
 export default function Tablets() {
+  const isAdmin = useSelector((s: RootState) => s.auth.user?.role) === 'ADMIN';
   const { fetchTablets, createTablet, updateTablet } = useTabs();
   const { batches, fetch: fetchBatches } = useBatches();
 
@@ -254,9 +257,9 @@ export default function Tablets() {
                       <>
                         <button onClick={() => openEdit(t)} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium px-3 min-h-[44px]">{t.student ? 'Edit' : 'Edit / assign'}</button>
                         {t.student && <button disabled={t.openLog} onClick={() => setConfirm({ t, kind: 'unassign' })} className="text-sm text-gray-500 dark:text-gray-400 disabled:opacity-40 px-3 min-h-[44px]">Unassign</button>}
-                        <button disabled={t.openLog} onClick={() => setConfirm({ t, kind: 'deactivate' })} className="text-sm text-gray-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-40 px-3 min-h-[44px]">Deactivate</button>
+                        {isAdmin && <button disabled={t.openLog} onClick={() => setConfirm({ t, kind: 'deactivate' })} className="text-sm text-gray-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-40 px-3 min-h-[44px]">Deactivate</button>}
                       </>
-                    ) : (
+                    ) : isAdmin && (
                       <button onClick={() => reactivate(t)} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium px-3 min-h-[44px]">Reactivate</button>
                     )}
                   </div>
