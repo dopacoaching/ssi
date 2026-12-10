@@ -61,6 +61,14 @@ export interface TabletPayload {
   studentId?: string | null; isActive?: boolean;
 }
 
+// Matches MAX_IDS in server/controllers/tabController.js.
+const MAX_BULK = 500;
+const chunks = (ids: string[]) => {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += MAX_BULK) out.push(ids.slice(i, i + MAX_BULK));
+  return out;
+};
+
 export function useTabs() {
   const fetchOverview = useCallback(async (params: { batchId?: string; campusId?: string; date?: string } = {}) => {
     const clean: Record<string, string> = {};
@@ -71,14 +79,26 @@ export function useTabs() {
     return data.data as TabOverview;
   }, []);
 
+  // The server takes at most MAX_BULK ids per request; larger selections go in sequential chunks
+  // and the results are merged.
   const issue = useCallback(async (studentIds: string[]) => {
-    const { data } = await api.post('/tabs/issue', { studentIds });
-    return data.data as TabIssueResult;
+    const out: TabIssueResult = { issued: [], skipped: [] };
+    for (const ids of chunks(studentIds)) {
+      const { data } = await api.post('/tabs/issue', { studentIds: ids });
+      const r = data.data as TabIssueResult;
+      out.issued.push(...r.issued); out.skipped.push(...r.skipped);
+    }
+    return out;
   }, []);
 
   const collect = useCallback(async (studentIds: string[]) => {
-    const { data } = await api.post('/tabs/collect', { studentIds });
-    return data.data as TabCollectResult;
+    const out: TabCollectResult = { collected: [], skipped: [] };
+    for (const ids of chunks(studentIds)) {
+      const { data } = await api.post('/tabs/collect', { studentIds: ids });
+      const r = data.data as TabCollectResult;
+      out.collected.push(...r.collected); out.skipped.push(...r.skipped);
+    }
+    return out;
   }, []);
 
   const undo = useCallback(async (logId: string, action: 'issue' | 'collect') => {
@@ -87,8 +107,13 @@ export function useTabs() {
   }, []);
 
   const setDayScholar = useCallback(async (studentIds: string[], isDayScholar: boolean) => {
-    const { data } = await api.patch('/tabs/students/day-scholar', { studentIds, isDayScholar });
-    return data.data as DayScholarResult;
+    const out: DayScholarResult = { updated: [], unassignedTablets: [], skipped: [] };
+    for (const ids of chunks(studentIds)) {
+      const { data } = await api.patch('/tabs/students/day-scholar', { studentIds: ids, isDayScholar });
+      const r = data.data as DayScholarResult;
+      out.updated.push(...r.updated); out.unassignedTablets.push(...r.unassignedTablets); out.skipped.push(...r.skipped);
+    }
+    return out;
   }, []);
 
   const fetchStudentTab = useCallback(async (studentId: string) => {

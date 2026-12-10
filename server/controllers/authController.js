@@ -4,10 +4,7 @@ const userModel = require('../models/userModel');
 const studentModel = require('../models/studentModel');
 const { ok, badRequest, unauthorized } = require('../views/response');
 const { logAudit, logFailedLogin } = require('../utils/audit');
-const { User, Student } = require('../models/schemas');
-const { isLocked, recordFailure, clearFailures } = require('../utils/loginLock');
-
-const tooMany = (res, message) => res.status(429).json({ success: false, message });
+const { lockKey, isLocked, recordFailure, clearFailures } = require('../utils/loginLock');
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -65,19 +62,21 @@ async function login(req, res) {
     return unauthorized(res, 'Invalid credentials');
   }
 
-  const Model = email ? User : Student;
-  if (isLocked(account)) {
-    logFailedLogin(email || regNumber, 'Account temporarily locked');
-    return tooMany(res, 'Too many failed attempts. Try again later.');
+  // Lockout is per account + IP, and a locked attempt gets the same reply as a wrong
+  // password, so it neither reveals which accounts exist nor lets anyone lock out a real user.
+  const key = lockKey(email ? 'User' : 'Student', account.id, req.ip);
+  if (await isLocked(key)) {
+    logFailedLogin(email || regNumber, 'Locked (too many failed attempts from this address)');
+    return unauthorized(res, 'Invalid credentials');
   }
 
   const match = await bcrypt.compare(password, account.password);
   if (!match) {
     logFailedLogin(email || regNumber, 'Wrong password');
-    await recordFailure(Model, account.id).catch((e) => console.error('[auth] lockout', e.message));
+    await recordFailure(key).catch((e) => console.error('[auth] lockout', e.message));
     return unauthorized(res, 'Invalid credentials');
   }
-  await clearFailures(Model, account).catch((e) => console.error('[auth] lockout reset', e.message));
+  await clearFailures(key).catch((e) => console.error('[auth] lockout reset', e.message));
 
   const { accessToken, refreshToken } = signTokens(account);
 

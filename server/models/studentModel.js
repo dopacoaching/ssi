@@ -1,4 +1,5 @@
 const { Student, Batch, CERecord, WeeklyTest, MonthlyTest, normalize, containsInsensitive } = require('./schemas');
+const { clearAccount } = require('../utils/loginLock');
 const { orNotFound } = require('../utils/errors');
 
 // All selects explicitly omit the password field (parity with the old layer).
@@ -128,11 +129,12 @@ const create = (data) =>
 const update = async (id, data) => {
   const set = { ...data };
   const revoke = set.password !== undefined || set.isActive === false;
-  if (set.password !== undefined) { set.failedLogins = 0; set.lockUntil = null; }
   const upd = revoke ? { $set: set, $inc: { tokenVersion: 1 } } : set;
   const doc = await Student.findByIdAndUpdate(id, upd, { new: true })
     .select(BASE_FIELDS).lean();
-  return orNotFound('Student')(normalize(doc));
+  const out = orNotFound('Student')(normalize(doc));
+  if (set.password !== undefined) await clearAccount('Student', id).catch((e) => console.error('[lock] clear', e.message));
+  return out;
 };
 
 const softDelete = (id) =>

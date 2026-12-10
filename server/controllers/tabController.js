@@ -1,9 +1,19 @@
 const mongoose = require('mongoose');
 const { Student, Batch, Campus, Tablet, TabLog, containsInsensitive } = require('../models/schemas');
-const { sweep } = require('../services/tabAlertService');
+const { sweep, resolveStudent } = require('../services/tabAlertService');
 const { DEFAULT_CUTOFF, isValidDate, todayIST, isOverdue } = require('../services/tabService');
 const { logAudit } = require('../utils/audit');
 const { ok, created, badRequest, forbidden, notFound } = require('../views/response');
+
+// A tablet that already triggered an overdue alert is back: update that alert.
+// Best effort — a failure here must not undo the collection itself.
+async function resolveAlerts(logs) {
+  const alerted = logs.filter((l) => l && l.alertedAt);
+  if (alerted.length === 0) return;
+  await Promise.all(alerted.map((l) =>
+    resolveStudent({ batchId: String(l.batchId), date: l.date, studentId: String(l.studentId) })
+      .catch((e) => console.error('[tabs] resolve alert', e.message))));
+}
 
 const MAX_IDS = 500;
 const MAX_TEXT = 100;
@@ -304,6 +314,8 @@ async function collect(req, res) {
     else skipped.push(r.skip);
   }
 
+  await resolveAlerts(results.filter((r) => r.log).map((r) => r.log));
+
   if (collected.length) {
     await logAudit(req, 'TAB_COLLECT', 'TabLog', '', `Collected ${collected.length} tablet${collected.length === 1 ? '' : 's'}: ${auditList(collected.map((l) => l.assetTag))}`);
   }
@@ -334,6 +346,7 @@ async function undo(req, res) {
     if (log.status !== 'ISSUED' || log.date !== today) return badRequest(res, msg);
     const r = await TabLog.deleteOne({ _id: log._id, status: 'ISSUED', date: today });
     if (r.deletedCount === 0) return badRequest(res, msg);
+    await resolveAlerts([log]);
     await logAudit(req, 'TAB_UNDO_ISSUE', 'TabLog', String(log._id), `Undid issue of tablet ${log.assetTag} to ${who} (${log.date})`);
     return ok(res, { deleted: true });
   }
@@ -344,7 +357,9 @@ async function undo(req, res) {
   if (other) return badRequest(res, 'Student has another tablet out');
   const updated = await TabLog.findOneAndUpdate(
     { _id: log._id, status: 'COLLECTED', date: today },
-    { $set: { status: 'ISSUED', collectedAt: null, collectedBy: null } },
+    // The tablet is out again: clear the alert state so the sweep re-alerts if it is still overdue
+    // (its earlier alert entry was removed when it was collected).
+    { $set: { status: 'ISSUED', collectedAt: null, collectedBy: null, alertedAt: null, alertClaim: null, alertClaimedAt: null } },
     { new: true },
   ).lean();
   if (!updated) return badRequest(res, msg);
@@ -531,6 +546,18 @@ async function updateTablet(req, res) {
   if (hasStudentField && body.studentId !== null && body.studentId !== '') newStudentId = body.studentId;
   if (Object.keys(set).length === 0 && !hasStudentField) return badRequest(res, 'No fields to update');
 
+  // Scope: a teacher may edit a tablet only if it is unassigned or held by a student in one of
+  // their batches. Deactivating / reactivating a tablet is admin-only.
+  if (!isAdmin(req)) {
+    if (set.isActive !== undefined && set.isActive !== tablet.isActive) {
+      return forbidden(res, 'Only an admin can deactivate or reactivate a tablet');
+    }
+    if (tablet.studentId) {
+      const holder = await Student.findById(tablet.studentId).select('batchId').lean();
+      if (holder && !canSeeBatch(req, holder.batchId)) return forbidden(res, NOT_IN_SCOPE);
+    }
+  }
+
   const nextActive = set.isActive !== undefined ? set.isActive : tablet.isActive;
   if (newStudentId && !nextActive) return badRequest(res, 'A deactivated tablet cannot be assigned');
 
@@ -541,10 +568,6 @@ async function updateTablet(req, res) {
 
   if (holderChanges) {
     if (await TabLog.exists({ tabletId: tablet._id, status: 'ISSUED' })) return badRequest(res, 'Tablet is out — collect it first');
-    if (currentHolder && !isAdmin(req)) {
-      const holder = await Student.findById(currentHolder).select('batchId').lean();
-      if (holder && !canSeeBatch(req, holder.batchId)) return forbidden(res, NOT_IN_SCOPE);
-    }
     if (nextHolder) {
       const err = await checkAssignable(req, nextHolder, tablet._id);
       if (err) return err === NOT_IN_SCOPE ? forbidden(res, err) : badRequest(res, err);

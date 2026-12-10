@@ -429,6 +429,16 @@ const remarkSchema = new Schema({
   isFlagged: { type: Boolean, default: false },
 }, { ...timestamps, collection: 'Remark' });
 
+// Login lockout state per account + client IP (see utils/loginLock.js).
+const loginLockSchema = new Schema({
+  key:       { type: String, required: true },   // '<User|Student>:<accountId>:<ip>'
+  failed:    { type: Number, default: 0 },
+  lockUntil: { type: Date, default: null },
+  expiresAt: { type: Date, required: true },
+}, { collection: 'LoginLock' });
+loginLockSchema.index({ key: 1 }, { unique: true, name: 'key_unique' });
+loginLockSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'expiresAt_ttl' });
+
 const auditLogSchema = new Schema({
   userId:      { type: ObjectId, default: null },
   userName:    { type: String, default: null },
@@ -476,6 +486,7 @@ const tabLogSchema = new Schema({
   collectedBy: { type: tabActorSchema, default: null },
   alertedAt:   { type: Date, default: null },
   alertClaim:  { type: String, default: null },
+  alertClaimedAt: { type: Date, default: null },   // a claim older than CLAIM_STALE_MS may be taken over
 }, { ...timestamps, collection: 'TabLog' });
 tabLogSchema.index({ studentId: 1, date: 1 }, { unique: true, name: 'studentId_date_unique' });
 tabLogSchema.index({ status: 1, alertedAt: 1 }, { name: 'status_alertedAt' });
@@ -509,6 +520,7 @@ module.exports = {
   MonthlyTest:      model('MonthlyTest', monthlyTestSchema),
   Remark:           model('Remark', remarkSchema),
   AuditLog:         model('AuditLog', auditLogSchema),
+  LoginLock:        model('LoginLock', loginLockSchema),
   Campus:           model('Campus', campusSchema),
   LibrarySettings:  model('LibrarySettings', librarySettingsSchema),
   Book:             model('Book', bookSchema),
