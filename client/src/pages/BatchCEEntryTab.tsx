@@ -77,9 +77,10 @@ export default function BatchCEEntryTab({ batches }: Props) {
         const r = byStudent.get(s.id);
         return {
           studentId: s.id,
-          leaveDays: r ? String(r.leaveDays) : '',
-          medCertDays: r && r.medCertDays > 0 ? String(r.medCertDays) : '',
-          notesStatus: r ? r.notesStatus : '',
+          // null = not entered yet (record created when a test was added)
+          leaveDays: r && r.leaveDays != null ? String(r.leaveDays) : '',
+          medCertDays: r && r.medCertDays != null && r.medCertDays > 0 ? String(r.medCertDays) : '',
+          notesStatus: r && r.notesStatus ? r.notesStatus : '',
           hasRecord: !!r,
         };
       }));

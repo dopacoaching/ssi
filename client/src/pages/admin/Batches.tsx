@@ -17,7 +17,7 @@ export default function Batches() {
   const [form, setForm] = useState({ name: '', year: new Date().getFullYear().toString(), campusId: '' });
   const [saving, setSaving] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', year: '', campusId: '' });
+  const [editForm, setEditForm] = useState({ name: '', year: '', campusId: '', classTeacherId: '' });
 
   useEffect(() => {
     fetch().catch(() => {});
@@ -51,7 +51,15 @@ export default function Batches() {
 
   function startEdit(b: Batch) {
     setEditId(b.id);
-    setEditForm({ name: b.name, year: b.year.toString(), campusId: b.campusId ?? '' });
+    setEditForm({ name: b.name, year: b.year.toString(), campusId: b.campusId ?? '', classTeacherId: b.classTeacherId ?? '' });
+  }
+
+  function classTeacherOptions(b: Batch) {
+    // Only active teachers assigned to this batch; keep the current one visible even if no longer eligible.
+    const list = teachers.filter((t) => t.isActive !== false && t.batchIds.includes(b.id));
+    const cur = b.classTeacherId && !list.some((t) => t.id === b.classTeacherId)
+      ? [{ id: b.classTeacherId, name: `${b.classTeacherName || 'Current'} (not assigned)` }] : [];
+    return [...list, ...cur].map((t) => <option key={t.id} value={t.id}>{t.name}</option>);
   }
 
   function teachersForBatch(batchId: string) {
@@ -76,10 +84,13 @@ export default function Batches() {
   async function handleUpdate(id: string) {
     // Campus is optional on edit so batches created before campuses existed can still be renamed;
     // an empty choice leaves the campus unchanged (server ignores an omitted campusId).
+    const current = batches.find((x) => x.id === id);
     try {
       await update(id, {
         name: editForm.name, year: Number(editForm.year),
         ...(editForm.campusId ? { campusId: editForm.campusId } : {}),
+        ...(editForm.classTeacherId !== (current?.classTeacherId ?? '')
+          ? { classTeacherId: editForm.classTeacherId || null } : {}),
       });
       setEditId(null);
       fetch().catch(() => {});
@@ -158,6 +169,11 @@ export default function Batches() {
                             <option value="">Select campus…</option>
                             {campusOptions(b.campusId ?? '')}
                           </select>
+                          <select value={editForm.classTeacherId} onChange={(e) => setEditForm({ ...editForm, classTeacherId: e.target.value })}
+                            className={inlineInputCls + ' w-full'} aria-label="Class teacher">
+                            <option value="">No class teacher</option>
+                            {classTeacherOptions(b)}
+                          </select>
                           <div className="flex gap-3">
                             <button onClick={() => handleUpdate(b.id)} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium">Save</button>
                             <button onClick={() => setEditId(null)} className="text-sm text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">Cancel</button>
@@ -173,6 +189,9 @@ export default function Batches() {
                             <div className="flex flex-wrap gap-1 mt-1.5">
                               <CampusPill campus={b.campus} />
                             </div>
+                            {b.classTeacherName && (
+                              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1.5">Class teacher: <span className="font-medium text-gray-700 dark:text-gray-200">{b.classTeacherName}</span></p>
+                            )}
                             {teachersForBatch(b.id).length > 0 && (
                               <div className="flex flex-wrap gap-1 mt-1.5">
                                 {teachersForBatch(b.id).map((name) => (
@@ -200,6 +219,7 @@ export default function Batches() {
                         <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Name</th>
                         <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Year</th>
                         <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Campus</th>
+                        <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Class teacher</th>
                         <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Teachers</th>
                         <th className="text-left px-4 py-3 font-medium text-gray-600 dark:text-gray-300">Students</th>
                         <th />
@@ -228,6 +248,17 @@ export default function Batches() {
                                   {campusOptions(b.campusId ?? '')}
                                 </select>
                               : <CampusPill campus={b.campus} />}
+                          </td>
+                          <td className="px-4 py-3">
+                            {editId === b.id
+                              ? <select value={editForm.classTeacherId} onChange={(e) => setEditForm({ ...editForm, classTeacherId: e.target.value })}
+                                  className={inlineInputCls} aria-label="Class teacher">
+                                  <option value="">None</option>
+                                  {classTeacherOptions(b)}
+                                </select>
+                              : b.classTeacherName
+                                ? <span className="text-sm text-gray-700 dark:text-gray-200">{b.classTeacherName}</span>
+                                : <span className="text-gray-400 dark:text-gray-500 text-xs">—</span>}
                           </td>
                           <td className="px-4 py-3">
                             {teachersForBatch(b.id).length === 0

@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx-js-style';
+import { NOT_RECORDED, attendanceText, notesText, avgAttendance } from './ceDisplay';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
@@ -31,8 +32,9 @@ export interface CERow {
   lang2Marks: number;   lang2Max: number;
   psychologyMarks: number;     psychologyMax: number;
   computerScienceMarks: number; computerScienceMax: number;
-  mcqPct: number; attendancePct: number;
+  mcqPct: number; attendancePct: number | null;
   medCertDays: number; notesStatus: string;
+  attendanceRecorded?: boolean; notesRecorded?: boolean;
   theoryScore: number; mcqScore: number;
   attendScore: number; notesScore: number; totalCE: number;
   createdAt: string;
@@ -319,9 +321,9 @@ export function exportCEExcel(records: CERow[], studentName: string) {
     'Psychology':      r.psychologyMax > 0 ? `${r.psychologyMarks}/${r.psychologyMax}` : '—',
     'Computer Sci':   r.computerScienceMax > 0 ? `${r.computerScienceMarks}/${r.computerScienceMax}` : '—',
     'MCQ %':           parseFloat(r.mcqPct.toFixed(1)),
-    'Attendance %': r.attendancePct,
+    'Attendance %': r.attendanceRecorded === false || r.attendancePct == null ? NOT_RECORDED : r.attendancePct,
     'Med. Cert Days': r.medCertDays,
-    'Notes Status': r.notesStatus,
+    'Notes Status': notesText(r),
     'Date Added':   new Date(r.createdAt).toLocaleDateString(),
   }));
   const wsDetail = XLSX.utils.json_to_sheet(detail);
@@ -752,7 +754,7 @@ export function exportCEPDF(records: CERow[], studentName: string) {
       r.psychologyMax > 0 ? `${r.psychologyMarks}/${r.psychologyMax}` : '—',
       r.computerScienceMax > 0 ? `${r.computerScienceMarks}/${r.computerScienceMax}` : '—',
       `${r.mcqPct.toFixed(1)}%`,
-      `${r.attendancePct}%`,
+      attendanceText(r),
     ]),
     headStyles:  { fillColor: [79, 70, 229], fontSize: 8.5, fontStyle: 'bold', halign: 'center' },
     bodyStyles:  { fontSize: 8, textColor: [30, 41, 59], halign: 'center' },
@@ -834,7 +836,7 @@ export function exportReportCardPDF({ student, ceRecords, remarks = [] }: Report
   // Cumulative Summary Block
   const total    = ceRecords.reduce((a, r) => a + r.totalCE, 0);
   const maxTotal = ceRecords.length * 20;
-  const avgAtt   = ceRecords.reduce((a, r) => a + r.attendancePct, 0) / ceRecords.length;
+  const avgAtt   = avgAttendance(ceRecords);
   const avgCE    = total / ceRecords.length;
 
   doc.setFillColor(248, 250, 252);
@@ -866,10 +868,11 @@ export function exportReportCardPDF({ student, ceRecords, remarks = [] }: Report
   doc.setTextColor(100, 116, 139);
   doc.text('AVG ATTENDANCE', 145, 64);
   doc.setFontSize(12.5);
-  if (avgAtt >= 90)     doc.setTextColor(4, 120, 87);
+  if (avgAtt == null)    doc.setTextColor(100, 116, 139);
+  else if (avgAtt >= 90) doc.setTextColor(4, 120, 87);
   else if (avgAtt >= 75) doc.setTextColor(180, 83, 9);
   else                  doc.setTextColor(185, 28, 28);
-  doc.text(`${avgAtt.toFixed(0)}%`, 145, 71);
+  doc.text(avgAtt == null ? NOT_RECORDED : `${avgAtt.toFixed(0)}%`, 145, 71);
 
   // CE records table — sorted chronologically for cumulative calculation
   const sortedCE = [...ceRecords].sort((a, b) => a.year !== b.year ? a.year - b.year : a.month - b.month);
@@ -885,7 +888,7 @@ export function exportReportCardPDF({ student, ceRecords, remarks = [] }: Report
       r.notesScore.toFixed(1),
       r.totalCE.toFixed(1),
       `${runningTotal.toFixed(1)} / ${maxSoFar}`,
-      `${r.attendancePct}%`,
+      attendanceText(r),
     ];
   });
 

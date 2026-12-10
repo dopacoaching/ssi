@@ -4,8 +4,11 @@ const campusModel = require('./campusModel');
 
 const STAFF_ROLES = ['TEACHER', 'LIBRARIAN'];
 
-const findByEmail = (email) =>
-  User.findOne({ email }).lean().then(normalize);
+// Case-insensitive, anchored, regex-escaped match (no data migration needed).
+const findByEmail = (email) => {
+  const escaped = String(email).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return User.findOne({ email: new RegExp(`^${escaped}$`, 'i') }).lean().then(normalize);
+};
 
 const findById = (id) =>
   User.findById(id).lean().then(normalize);
@@ -19,8 +22,15 @@ const findAll = () =>
     .lean()
     .then(normalize);
 
-const update = (id, data) =>
-  User.findByIdAndUpdate(id, data, { new: true }).lean().then(normalize).then(orNotFound('User'));
+// A password change or deactivation revokes existing refresh tokens (tokenVersion bump)
+// and clears any login lockout when the password changes.
+const update = (id, data) => {
+  const set = { ...data };
+  const revoke = set.password !== undefined || set.isActive === false;
+  if (set.password !== undefined) { set.failedLogins = 0; set.lockUntil = null; }
+  const upd = revoke ? { $set: set, $inc: { tokenVersion: 1 } } : set;
+  return User.findByIdAndUpdate(id, upd, { new: true }).lean().then(normalize).then(orNotFound('User'));
+};
 
 // Client-facing staff shape (no password), with the library campus stitched on.
 async function toStaff(users) {

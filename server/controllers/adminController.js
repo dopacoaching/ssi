@@ -40,10 +40,23 @@ async function createBatch(req, res) {
 async function updateBatch(req, res) {
   const batch = await batchModel.findById(req.params.id);
   if (!batch) return notFound(res, 'Batch not found');
-  const { name, year, campusId } = req.body;
+  const { name, year, campusId, classTeacherId } = req.body;
 
   const data = {};
   let newCampus = null;
+  if (classTeacherId !== undefined) {
+    if (classTeacherId === null || classTeacherId === '') {
+      data.classTeacherId = null;
+    } else {
+      if (typeof classTeacherId !== 'string' || !mongoose.isValidObjectId(classTeacherId)) return badRequest(res, 'Invalid class teacher');
+      const teacher = await userModel.findById(classTeacherId);
+      const assigned = teacher && (teacher.batchIds || []).map(String).includes(String(batch.id));
+      if (!teacher || teacher.role !== 'TEACHER' || !teacher.isActive || !assigned) {
+        return badRequest(res, 'Class teacher must be a teacher assigned to this batch');
+      }
+      data.classTeacherId = classTeacherId;
+    }
+  }
   if (campusId !== undefined) {
     const r = await resolveCampus(campusId, batch.campusId);
     if (r.error) return badRequest(res, r.error);
@@ -65,7 +78,10 @@ async function updateBatch(req, res) {
   const campusNote = newCampus && newCampus.id !== batch.campusId
     ? `, campus ${batch.campus ? `"${batch.campus.name}"` : 'none'} -> "${newCampus.name}"`
     : '';
-  logAudit(req, 'UPDATE', 'Batch', updated.id, `Updated batch "${updated.name}"${campusNote}`);
+  const teacherNote = data.classTeacherId !== undefined && String(data.classTeacherId || '') !== String(batch.classTeacherId || '')
+    ? `, class teacher ${batch.classTeacherName ? `"${batch.classTeacherName}"` : 'none'} -> ${updated.classTeacherName ? `"${updated.classTeacherName}"` : 'none'}`
+    : '';
+  logAudit(req, 'UPDATE', 'Batch', updated.id, `Updated batch "${updated.name}"${campusNote}${teacherNote}`);
   return ok(res, updated);
 }
 
@@ -76,7 +92,7 @@ async function listTeachers(req, res) {
 }
 
 async function createTeacher(req, res) {
-  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const name  = typeof req.body.name  === 'string' ? req.body.name.trim()  : '';
   const { password, batchIds = [] } = req.body;
   if (!email || !password || !name) return badRequest(res, 'Username/Email, password, and name required');
@@ -151,14 +167,15 @@ async function batchAnalytics(req, res) {
   students.forEach(s => {
     s.ceRecords.forEach(r => {
       const key = `${r.year}-${String(r.month).padStart(2, '0')}`;
-      if (!monthMap[key]) monthMap[key] = { month: r.month, year: r.year, ceTotal: 0, attTotal: 0, count: 0 };
+      if (!monthMap[key]) monthMap[key] = { month: r.month, year: r.year, ceTotal: 0, attTotal: 0, attCount: 0, count: 0 };
       monthMap[key].ceTotal  += r.totalCE;
-      monthMap[key].attTotal += r.attendancePct;
+      // attendancePct is null while attendance hasn't been recorded: leave it out of the average
+      if (r.attendancePct != null) { monthMap[key].attTotal += r.attendancePct; monthMap[key].attCount++; }
       monthMap[key].count++;
     });
   });
   const ceMonthly = Object.values(monthMap)
-    .map(m => ({ month: m.month, year: m.year, avgCE: m.ceTotal / m.count, avgAttendance: m.attTotal / m.count, studentCount: m.count }))
+    .map(m => ({ month: m.month, year: m.year, avgCE: m.ceTotal / m.count, avgAttendance: m.attCount > 0 ? m.attTotal / m.attCount : null, studentCount: m.count }))
     .sort((a, b) => a.year !== b.year ? a.year - b.year : a.month - b.month);
 
   const subKeys = ['physics', 'chem', 'math', 'bio', 'lang1', 'lang2', 'psychology', 'computerScience'];
@@ -178,12 +195,19 @@ async function batchAnalytics(req, res) {
   const studentStats = students.map(s => {
     const count = s.ceRecords.length;
     const avgCE  = count > 0 ? s.ceRecords.reduce((a, r) => a + r.totalCE, 0)      / count : 0;
-    const avgAtt = count > 0 ? s.ceRecords.reduce((a, r) => a + r.attendancePct, 0) / count : 0;
-    return { id: s.id, fullName: s.fullName, regNumber: s.regNumber, avgCE, avgAttendance: avgAtt, ceCount: count };
+    const attRecs = s.ceRecords.filter(r => r.attendancePct != null);
+    const avgAtt = attRecs.length > 0 ? attRecs.reduce((a, r) => a + r.attendancePct, 0) / attRecs.length : null;
+    // Months with attendance/notes not yet entered have incomplete totals; judge risk on complete months.
+    const done = s.ceRecords.filter(r => r.attendanceRecorded !== false && r.notesRecorded !== false);
+    const avgCEComplete = done.length > 0 ? done.reduce((a, r) => a + r.totalCE, 0) / done.length : null;
+    return { id: s.id, fullName: s.fullName, regNumber: s.regNumber, avgCE, avgAttendance: avgAtt, ceCount: count, avgCEComplete };
   });
 
-  const topStudents = [...studentStats].filter(s => s.ceCount > 0).sort((a, b) => b.avgCE - a.avgCE).slice(0, 5);
-  const atRisk      = studentStats.filter(s => s.ceCount > 0 && (s.avgCE < 10 || s.avgAttendance < 90));
+  const topStudents = [...studentStats].filter(s => s.ceCount > 0).sort((a, b) => b.avgCE - a.avgCE).slice(0, 5)
+    .map(({ avgCEComplete, ...s }) => s);
+  const atRisk      = studentStats
+    .filter(s => s.ceCount > 0 && ((s.avgCEComplete != null && s.avgCEComplete < 10) || (s.avgAttendance != null && s.avgAttendance < 90)))
+    .map(({ avgCEComplete, ...s }) => s);
 
   return ok(res, { batch: { id: batch.id, name: batch.name }, studentCount: students.length, ceMonthly, subjectAverages, topStudents, atRisk });
 }
@@ -195,7 +219,10 @@ async function alerts(req, res) {
     .filter(s => {
       const latest = s.ceRecords[0];
       if (!latest) return false;
-      return latest.totalCE < 10 || latest.attendancePct < 90;
+      // A month whose attendance/notes aren't entered yet has an incomplete
+      // total, so only judge CE on fully recorded months.
+      const complete = latest.attendanceRecorded !== false && latest.notesRecorded !== false;
+      return (complete && latest.totalCE < 10) || (latest.attendancePct != null && latest.attendancePct < 90);
     })
     .map(s => ({ id: s.id, fullName: s.fullName, regNumber: s.regNumber, batch: s.batch, latestCE: s.ceRecords[0], prevCE: s.ceRecords[1] || null }));
   return ok(res, atRisk);
@@ -292,14 +319,35 @@ async function setBatchWorkingDays(req, res) {
   const batchInfo = await batchModel.findById(id);
   const batchName = batchInfo?.name || id;
 
+  // CE records already saved for this batch/month carry the old working days
+  // and an attendance % derived from them: they must follow the new value.
+  const batchStudentIds = (await Student.find({ batchId: id, isActive: true }).select('_id').lean()).map(s => s._id);
+  const monthRecords = await CERecord.find({ studentId: { $in: batchStudentIds }, month: m, year: y })
+    .select('_id studentId leaveDays attendanceRecorded').lean();
+  const recorded = monthRecords.filter(r => r.attendanceRecorded !== false);
+  const tooMany = recorded.filter(r => (Number(r.leaveDays) || 0) > wd);
+  if (tooMany.length) {
+    const most = Math.max(...tooMany.map(r => Number(r.leaveDays) || 0));
+    return badRequest(res, `${tooMany.length} student(s) already have more leave days recorded (up to ${most}) than ${wd} working days. Correct their leave first.`);
+  }
+
   const record = normalize(await BatchWorkingDays.findOneAndUpdate(
     { batchId: id, month: m, year: y },
     { $set: { workingDays: wd }, $setOnInsert: { batchId: id, month: m, year: y } },
     { upsert: true, new: true }
   ).lean());
 
-  logAudit(req, 'UPDATE', 'BatchWorkingDays', record.id,
-    `Set working days for batch "${batchName}" ${MONTHS[m]} ${y} → ${wd} days`);
+  if (recorded.length) {
+    await CERecord.bulkWrite(recorded.map(r => ({
+      updateOne: {
+        filter: { _id: r._id },
+        update: { $set: { workingDays: wd, attendancePct: Math.round(((wd - (Number(r.leaveDays) || 0)) / wd) * 100) } },
+      },
+    })));
+  }
+
+  await logAudit(req, 'UPDATE', 'BatchWorkingDays', record.id,
+    `Set working days for batch "${batchName}" ${MONTHS[m]} ${y} → ${wd} days${recorded.length ? ` (updated ${recorded.length} CE record(s))` : ''}`);
   return ok(res, record, 'Working days saved');
 }
 

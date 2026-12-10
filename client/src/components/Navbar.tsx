@@ -5,6 +5,7 @@ import { RootState } from '../store';
 import { useAuth } from '../hooks/useAuth';
 import { useStudents, Student } from '../hooks/useStudents';
 import ThemeToggle from './ThemeToggle';
+import NotificationBell from './NotificationBell';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface Props { onMenuToggle?: () => void }
@@ -181,6 +182,7 @@ export default function Navbar({ onMenuToggle }: Props) {
         <span className="text-xs bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 px-2.5 py-1 rounded-full font-medium">
           {user?.role}
         </span>
+        {isStaff && <NotificationBell />}
         <ThemeToggle />
         <button
           onClick={logout}

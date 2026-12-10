@@ -27,7 +27,7 @@ async function listStaff(req, res) {
 
 async function createStaff(req, res) {
   const body = req.body || {};
-  const email = (typeof body.email === 'string' ? body.email : '').trim();
+  const email = (typeof body.email === 'string' ? body.email : '').trim().toLowerCase();
   const name  = (typeof body.name  === 'string' ? body.name  : '').trim();
   const { password, role } = body;
   const batchIds = body.batchIds === undefined ? [] : body.batchIds;

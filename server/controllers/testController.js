@@ -2,7 +2,7 @@ const testModel = require("../models/testModel");
 const studentModel = require("../models/studentModel");
 const ceModel = require("../models/ceModel");
 const { WeeklyTest, MonthlyTest, BatchApproval, Student } = require("../models/schemas");
-const { computeCE, resolveMedCertDays } = require("../utils/ceScoring");
+const { computeCE, resolveMedCertDays, isRecorded } = require("../utils/ceScoring");
 const {
   ok,
   created,
@@ -123,14 +123,16 @@ async function syncCEForMonth(studentId, month, year) {
     mcqMarks,
     mcqMax,
     mcqPct: mcqMax > 0 ? (mcqMarks / mcqMax) * 100 : 0,
-    // No attendance recorded yet → assume full attendance (0 leaves), matching the
-    // leave-based scoring default, so the attendance % and attendance marks stay consistent.
-    attendancePct: existing ? existing.attendancePct : 100,
+    // A record created here (first test of the month) has no attendance or
+    // notes yet: both stay "not recorded" and score 0 until a teacher enters them.
+    attendancePct: existing ? (existing.attendancePct ?? null) : null,
     workingDays: existing ? existing.workingDays : 0,
     leaveDays: existing ? existing.leaveDays : 0,
     hasMedCert: existing ? existing.hasMedCert : false,
     medCertDays: existing ? resolveMedCertDays(existing) : 0,
     notesStatus: existing ? existing.notesStatus : "INCOMPLETE",
+    attendanceRecorded: existing ? isRecorded(existing.attendanceRecorded) : false,
+    notesRecorded: existing ? isRecorded(existing.notesRecorded) : false,
   };
 
   const scores = computeCE(payload);

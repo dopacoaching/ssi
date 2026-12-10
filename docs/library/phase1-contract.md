@@ -65,7 +65,7 @@ Existing /api/admin/teachers endpoints stay untouched.
 |---|---|---|---|
 | GET | /api/library/me | – | `{ isAdmin, campus: Campus|null (own campus; null for admin), campuses: Campus[] (admin: all active; others: [own]), settings: LibrarySettings }` |
 | GET | /api/library/campuses | – | Campus[] scoped (active only) |
-| PATCH | /api/library/campuses/:id/catalog-settings | shelfLocations?: string[], categories?: string[] | Campus. Non-admin may only edit own campus (403). Strings trimmed, empties dropped, case-insensitive de-duplicated (keep first spelling), each <= 100 chars, <= 500 entries |
+| PATCH | /api/library/campuses/:id/catalog-settings | shelfLocations?: string[], categories?: string[], original?: { shelfLocations?: string[], categories?: string[] } | Campus. When `original` (the lists as the client loaded them) is sent for a field, only the diff vs. it is applied to the current stored list (entries added meanwhile are kept); 409 if the list keeps changing concurrently. Without `original` the full list replaces the stored one. Non-admin may only edit own campus (403). Strings trimmed, empties dropped, case-insensitive de-duplicated (keep first spelling), each <= 100 chars, <= 500 entries |
 
 ## LIBRARIAN isolation
 A LIBRARIAN calling any existing non-library, non-auth API (students, ce, tests, remarks, admin, batches) → 403 "Library staff cannot access this resource". TEACHER/ADMIN/STUDENT behaviour unchanged.

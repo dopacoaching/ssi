@@ -9,16 +9,16 @@ export interface Teacher {
 export interface BatchAnalytics {
   batch: { id: string; name: string };
   studentCount: number;
-  ceMonthly: { month: number; year: number; avgCE: number; avgAttendance: number; studentCount: number }[];
+  ceMonthly: { month: number; year: number; avgCE: number; avgAttendance: number | null; studentCount: number }[];
   subjectAverages: { physics: number; chem: number; math: number; bio: number; lang1: number; lang2: number; psychology: number; computerScience: number };
   topStudents: { id: string; fullName: string; regNumber: string; avgCE: number }[];
-  atRisk: { id: string; fullName: string; regNumber: string; avgCE: number; avgAttendance: number }[];
+  atRisk: { id: string; fullName: string; regNumber: string; avgCE: number; avgAttendance: number | null }[];
 }
 
 export interface AlertStudent {
   id: string; fullName: string; regNumber: string;
   batch: { id: string; name: string };
-  latestCE: { totalCE: number; attendancePct: number; month: number; year: number };
+  latestCE: { totalCE: number; attendancePct: number | null; attendanceRecorded?: boolean; notesRecorded?: boolean; month: number; year: number };
   prevCE: { totalCE: number } | null;
 }
 

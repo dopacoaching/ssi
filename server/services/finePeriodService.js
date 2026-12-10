@@ -10,6 +10,8 @@ const { CirculationError, withSession } = require('./circulationService');
 const ObjectId = mongoose.Types.ObjectId;
 const oid = (v) => new ObjectId(String(v));
 
+const MAX_BULK_LOANS = 2000;
+
 // IST midnight at the start of a YYYY-MM-DD day.
 const dayStart = (ymd) => new Date(`${ymd}T00:00:00+05:30`);
 
@@ -19,10 +21,14 @@ const dayStart = (ymd) => new Date(`${ymd}T00:00:00+05:30`);
 // returned-IST-date] ∩ new period) minus those ranges, so cancel / re-create never double-waives.
 // rows: [{ loan, charge, newRanges, days, waivable, notRefunded }].
 async function computeBulk({ campusId, from, to, session }) {
+  // Cap: one transaction must stay within MongoDB's time/size limits. Fetch one extra to detect overflow.
   const loans = await Loan.find({
     campusId, status: { $in: ['RETURNED', 'LOST'] }, dueDate: { $lt: to },
     $or: [{ returnedAt: { $gte: dayStart(from) } }, { lostAt: { $gte: dayStart(from) } }],
-  }).select('dueDate returnedAt lostAt finePerDay waivedRanges').session(session || null).lean();
+  }).select('dueDate returnedAt lostAt finePerDay waivedRanges').limit(MAX_BULK_LOANS + 1).session(session || null).lean();
+  if (loans.length > MAX_BULK_LOANS) {
+    throw new CirculationError(`This period affects more than ${MAX_BULK_LOANS} returned loans — please use a shorter period (split it into smaller date ranges)`);
+  }
   const charges = loans.length
     ? await Charge.find({ campusId, type: 'LATE', loanId: { $in: loans.map((l) => l._id) } }).session(session || null).lean()
     : [];

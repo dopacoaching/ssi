@@ -7,8 +7,19 @@ const { MAX_LIST_ENTRIES } = require('../utils/validation');
 // Normalised campus doc with array defaults guaranteed (older rows / lean docs).
 const shape = (c) => {
   const n = normalize(c);
-  return { ...n, shelfLocations: n.shelfLocations || [], categories: n.categories || [] };
+  return {
+    ...n, shelfLocations: n.shelfLocations || [], categories: n.categories || [],
+    tabCutoffTime: n.tabCutoffTime || '21:00', principalUserId: n.principalUserId || null,
+  };
 };
+
+// Adds `principalName` (string|null) to shaped campuses.
+async function withPrincipal(campuses) {
+  const ids = [...new Set(campuses.map((c) => c.principalUserId).filter(Boolean).map(String))];
+  const users = ids.length ? await User.find({ _id: { $in: ids } }).select('name').lean() : [];
+  const nameOf = new Map(users.map((u) => [String(u._id), u.name]));
+  return campuses.map((c) => ({ ...c, principalName: (c.principalUserId && nameOf.get(String(c.principalUserId))) || null }));
+}
 
 // Active batches per campus id, stitched in memory (same style as batchModel).
 async function attachBatches(campuses) {
@@ -27,7 +38,7 @@ async function attachBatches(campuses) {
 const findAll = async ({ includeInactive = false, withBatches = false } = {}) => {
   const filter = includeInactive ? {} : { isActive: true };
   const docs = await Campus.find(filter).sort({ name: 1 }).lean();
-  const campuses = docs.map(shape);
+  const campuses = await withPrincipal(docs.map(shape));
   return withBatches ? attachBatches(campuses) : campuses;
 };
 
@@ -59,7 +70,20 @@ const create = (data) =>
 
 const update = (id, data) =>
   Campus.findByIdAndUpdate(id, { $set: data }, { new: true }).lean()
-    .then((c) => (c ? shape(c) : null)).then(orNotFound('Campus'));
+    .then((c) => (c ? shape(c) : null)).then(orNotFound('Campus'))
+    .then((c) => withPrincipal([c]).then(([x]) => x));
+
+// Compare-and-set for the list fields: applies `data` only if each field in `expected` still
+// equals the given array (exact match). Returns the updated campus, or null if it changed.
+const updateIfUnchanged = (id, data, expected) => {
+  const filter = { _id: id };
+  const and = Object.entries(expected).map(([f, arr]) => (
+    arr.length ? { [f]: arr } : { $or: [{ [f]: { $exists: false } }, { [f]: { $size: 0 } }] }
+  ));
+  if (and.length) filter.$and = and;
+  return Campus.findOneAndUpdate(filter, { $set: data }, { new: true }).lean()
+    .then((c) => (c ? shape(c) : null));
+};
 
 // Add categories / shelves that the campus doesn't have yet (case-insensitive, same
 // normalisation as cleanStringList; existing spelling wins). Only the missing values are
@@ -113,6 +137,6 @@ const summariesByIds = async (ids) => {
 };
 
 module.exports = {
-  findAll, findById, findByIds, findByNameOrCode, create, update, addToLists,
+  findAll, findById, findByIds, findByNameOrCode, create, update, updateIfUnchanged, addToLists,
   countActiveBatches, countActiveStaff, summariesByIds,
 };

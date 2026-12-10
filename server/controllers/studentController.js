@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const cloudinary = require('../utils/cloudinary');
 const studentModel = require('../models/studentModel');
 const { logAudit } = require('../utils/audit');
 const clearance = require('../services/clearanceService');
@@ -47,15 +48,46 @@ async function create(req, res) {
   return created(res, student);
 }
 
+// multer has already uploaded the image to Cloudinary before this handler runs,
+// so every rejected request must delete it again (best effort).
+function destroyUpload(publicId) {
+  if (!publicId) return Promise.resolve();
+  return cloudinary.uploader.destroy(publicId)
+    .catch((err) => console.error('[students] cloudinary cleanup', err.message));
+}
+
+// "https://res.cloudinary.com/<cloud>/image/upload/v123/ssi/students/abc.jpg" -> "ssi/students/abc"
+function publicIdFromUrl(url) {
+  const m = typeof url === 'string' && url.match(/\/upload\/(?:v\d+\/)?(ssi\/students\/[^./]+)/);
+  return m ? m[1] : null;
+}
+
 async function updatePhoto(req, res) {
-  const student = await studentModel.findById(req.params.id);
-  if (!student || !student.isActive) return notFound(res, 'Student not found');
+  const newId = req.file?.filename;
+  let student;
+  try {
+    student = await studentModel.findById(req.params.id);
+  } catch (err) {
+    await destroyUpload(newId);
+    throw err;
+  }
+  if (!student || !student.isActive) { await destroyUpload(newId); return notFound(res, 'Student not found'); }
   if (req.user.role === 'TEACHER' && !req.user.batchIds.includes(student.batchId)) {
+    await destroyUpload(newId);
     return forbidden(res);
   }
   if (!req.file) return badRequest(res, 'No image file provided');
 
-  const updated = await studentModel.update(req.params.id, { photo: req.file.path });
+  let updated;
+  try {
+    updated = await studentModel.update(req.params.id, { photo: req.file.path });
+  } catch (err) {
+    await destroyUpload(newId);
+    throw err;
+  }
+  // The previous photo was never deleted; remove it now that it is replaced.
+  const oldId = publicIdFromUrl(student.photo);
+  if (oldId && oldId !== newId) await destroyUpload(oldId);
   logAudit(req, 'UPDATE', 'Student', student.id, `Updated photo for ${student.fullName} (${student.regNumber})`);
   return ok(res, updated);
 }

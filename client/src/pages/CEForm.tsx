@@ -21,16 +21,18 @@ function blankForm(month: number, year: number) {
     month: month.toString(), year: year.toString(),
     leaveDays: '',
     medCertDays: '',
-    notesStatus: 'COMPLETE' as 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE',
+    // No default: notes count only once a teacher actually picks a status.
+    notesStatus: '' as '' | 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE',
   };
 }
 
 function recordToForm(r: CERecord) {
   return {
     month: r.month.toString(), year: r.year.toString(),
-    leaveDays: r.leaveDays.toString(),
-    medCertDays: r.medCertDays ? r.medCertDays.toString() : '',
-    notesStatus: r.notesStatus,
+    // A record created by a test has attendance/notes "not recorded": start blank.
+    leaveDays: r.attendanceRecorded === false ? '' : r.leaveDays.toString(),
+    medCertDays: r.attendanceRecorded !== false && r.medCertDays ? r.medCertDays.toString() : '',
+    notesStatus: (r.notesRecorded === false ? '' : r.notesStatus) as '' | 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE',
   };
 }
 
@@ -99,8 +101,12 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
       toast.error(`Working days for ${MONTHS[m]} ${y} haven't been set for this batch yet`);
       return;
     }
+    if (!form.notesStatus) {
+      toast.error('Select a notes status');
+      return;
+    }
     const leave = Number(form.leaveDays);
-    if (!Number.isFinite(leave) || leave < 0) {
+    if (form.leaveDays.trim() === '' || !Number.isFinite(leave) || leave < 0) {
       toast.error('Leave days must be a number of 0 or more');
       return;
     }
@@ -123,7 +129,7 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
         month: m, year: y,
         leaveDays: leave,
         medCertDays: med,
-        notesStatus: form.notesStatus,
+        notesStatus: form.notesStatus as 'COMPLETE' | 'PARTIAL' | 'INCOMPLETE',
       });
       toast.success('Attendance & Notes updated');
       onSaved();
@@ -195,7 +201,8 @@ export default function CEForm({ studentId, batchId, existingRecords = [], onSav
         <div>
           <label className="block text-xs text-gray-500 dark:text-gray-400 mb-1.5">Notes Status</label>
           <select value={form.notesStatus} onChange={(e) => set('notesStatus', e.target.value)} disabled={isLocked}
-            className={inputCls}>
+            className={inputCls} required>
+            <option value="" disabled>Select…</option>
             <option value="COMPLETE">Complete (2pt)</option>
             <option value="PARTIAL">Partial (1pt)</option>
             <option value="INCOMPLETE">Incomplete (0pt)</option>

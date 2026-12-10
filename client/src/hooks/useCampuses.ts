@@ -12,6 +12,9 @@ export interface Campus {
   shelfLocations: string[];
   categories: string[];
   isActive: boolean;
+  tabCutoffTime?: string;
+  principalUserId?: string | null;
+  principalName?: string | null;
   createdAt: string;
   updatedAt: string;
   batches?: { id: string; name: string; year: number }[];
@@ -36,6 +39,8 @@ export interface CampusPayload {
   shelfLocations?: string[];
   categories?: string[];
   isActive?: boolean;
+  tabCutoffTime?: string;
+  principalUserId?: string | null;
 }
 
 export function useCampuses() {

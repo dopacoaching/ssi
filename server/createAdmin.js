@@ -18,7 +18,8 @@ async function main() {
   }
 
   for (const { email, password } of adminList) {
-    const existing = await User.findOne({ email });
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existing = await User.findOne({ email: new RegExp(`^${escaped}$`, 'i') });
     if (existing) {
       console.log('Admin already exists: ' + email);
       continue;

@@ -124,7 +124,7 @@ export default function Dashboard() {
                         <p className={`text-xs font-semibold ${s.latestCE.totalCE < 10 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}`}>
                           CE {s.latestCE.totalCE.toFixed(1)}/20
                         </p>
-                        {s.latestCE.attendancePct < 90 && (
+                        {s.latestCE.attendancePct != null && s.latestCE.attendancePct < 90 && (
                           <p className="text-xs text-amber-600 dark:text-amber-400">{s.latestCE.attendancePct.toFixed(0)}% att.</p>
                         )}
                       </div>
