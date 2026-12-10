@@ -78,7 +78,7 @@ export default function BatchTestEntry() {
 
   const visibleBatches = user?.role === 'ADMIN'
     ? batches
-    : batches.filter(b => user?.batchIds?.includes(b.id));
+    : batches; // the server already returns only this teacher's batches (fresh from the DB)
 
   useEffect(() => { fetchBatches().catch(() => {}); }, [fetchBatches]);
 
@@ -273,7 +273,7 @@ export default function BatchTestEntry() {
         year: Number(year),
         entries: validEntries.map(e => ({ studentId: e.studentId, marks: Number(e.marks) })),
       });
-      toast.success(`${result.created} test(s) saved${result.skipped ? `, ${result.skipped} skipped (duplicate)` : ''}`);
+      toast.success(`${result.created} test(s) saved${result.duplicates ? `, ${result.duplicates} already existed` : ''}${result.skipped - (result.duplicates ?? 0) > 0 ? `, ${result.skipped - (result.duplicates ?? 0)} skipped` : ''}`);
       setEntries(prev => prev.map(e => ({ ...e, marks: '' })));
       setImportFlags({});
       setImportSummary(null);

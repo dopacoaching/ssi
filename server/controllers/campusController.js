@@ -114,6 +114,8 @@ async function updateCampus(req, res) {
   }
   if (body.tabCutoffTime !== undefined) {
     if (!isValidCutoff(body.tabCutoffTime)) return badRequest(res, 'Tablet cutoff time must be HH:MM (24-hour)');
+    // 00:00 is the very start of the issue day: every tablet would be overdue the moment it is issued.
+    if (body.tabCutoffTime === '00:00') return badRequest(res, 'Tablet cutoff time must be later than 00:00');
     data.tabCutoffTime = body.tabCutoffTime;
   }
   if (body.principalUserId !== undefined) {
@@ -185,10 +187,10 @@ async function updateCampus(req, res) {
 // Library rules (single global document)
 const SETTING_RULES = {
   loanDays:           { label: 'Loan days',            int: true,  min: 1, max: 365 },
-  finePerDay:         { label: 'Fine per day',         int: false, min: 0 },
+  finePerDay:         { label: 'Fine per day',         int: false, min: 0, max: 10000 },
   maxBooks:           { label: 'Max books',            int: true,  min: 1, max: 20 },
   maxRenewals:        { label: 'Max renewals',         int: true,  min: 0, max: 10 },
-  fineBlockThreshold: { label: 'Fine block threshold', int: false, min: 0 },
+  fineBlockThreshold: { label: 'Fine block threshold', int: false, min: 0, max: 1000000 },
 };
 
 async function getSettings(req, res) {
@@ -205,6 +207,7 @@ async function updateSettings(req, res) {
     const n = Number(v);
     if (!Number.isFinite(n)) return badRequest(res, `${rule.label} must be a number`);
     if (rule.int && !Number.isInteger(n)) return badRequest(res, `${rule.label} must be a whole number`);
+    if (!rule.int && Math.abs(Math.round(n * 100) - n * 100) > 1e-6) return badRequest(res, `${rule.label} can have at most 2 decimal places`);
     if (n < rule.min || (rule.max !== undefined && n > rule.max)) {
       return badRequest(res, rule.max !== undefined
         ? `${rule.label} must be between ${rule.min} and ${rule.max}`

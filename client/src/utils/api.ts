@@ -31,6 +31,11 @@ api.interceptors.response.use(
       } catch (refreshErr) {
         queue.forEach((cb) => cb.reject(refreshErr));
         queue = [];
+        // Only a rejected session (401) means "log in again"; a network blip, 429 or 5xx
+        // must not throw the user out of the page and lose what they were typing.
+        if (!axios.isAxiosError(refreshErr) || refreshErr.response?.status !== 401) {
+          return Promise.reject(err);
+        }
         // Staff pages also live under /students/:id, so decide by who was logged in.
         const { store } = await import('../store');
         const isStudent = store.getState().auth.user?.role === 'STUDENT'

@@ -183,9 +183,10 @@ async function overview(req, res) {
     else if (!tablet) category = 'NO_TAB';
     else category = 'NOT_ISSUED';
 
-    if (s.isDayScholar) counts.dayScholars++;
-    else if (!tablet) counts.noTab++;
-    else counts.eligible++;
+    // Day-scholar / no-tab counts follow the row category, so they match the filter pill.
+    if (category === 'DAY_SCHOLAR') counts.dayScholars++;
+    else if (category === 'NO_TAB') counts.noTab++;
+    if (!s.isDayScholar && tablet) counts.eligible++;
     if (dayLog) { counts.issued++; if (dayLog.status === 'COLLECTED') counts.collected++; }
     if (openView) { counts.pending++; if (openView.overdue) counts.overdue++; }
 

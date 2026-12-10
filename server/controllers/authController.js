@@ -4,18 +4,19 @@ const userModel = require('../models/userModel');
 const studentModel = require('../models/studentModel');
 const { ok, badRequest, unauthorized } = require('../views/response');
 const { logAudit, logFailedLogin } = require('../utils/audit');
+const { isProduction } = require('../utils/env');
 const { lockKey, isLocked, recordFailure, clearFailures } = require('../utils/loginLock');
 
 const COOKIE_OPTS = {
   httpOnly: true,
   sameSite: 'strict',
-  secure: process.env.NODE_ENV === 'production',
+  secure: isProduction,
 };
 
 const SESSION_FLAG_OPTS = {
   httpOnly: false,
   sameSite: 'strict',
-  secure: process.env.NODE_ENV === 'production',
+  secure: isProduction,
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
@@ -142,7 +143,7 @@ async function refresh(req, res) {
 function logout(req, res) {
   res.clearCookie('accessToken',  COOKIE_OPTS);
   res.clearCookie('refreshToken', COOKIE_OPTS);
-  res.clearCookie('sessionExists', { sameSite: 'strict', secure: process.env.NODE_ENV === 'production' });
+  res.clearCookie('sessionExists', { sameSite: 'strict', secure: isProduction });
   return ok(res, null, 'Logged out');
 }
 

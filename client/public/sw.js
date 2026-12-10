@@ -1,4 +1,4 @@
-const CACHE = 'dopa-ssi-v1';
+const CACHE = 'dopa-ssi-v2';   // bumped: purges API responses cached by v1
 const PRECACHE = ['/', '/dopa-logo.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,6 +18,10 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   // Network-first: always fetch fresh, fall back to cache for offline
   if (e.request.method !== 'GET') return;
+  // Never cache API responses: they are per-user (a shared tablet must not show the previous
+  // user's records) and must never be served stale. Same for other origins.
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

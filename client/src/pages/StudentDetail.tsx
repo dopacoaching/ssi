@@ -217,7 +217,7 @@ export default function StudentDetail() {
     try {
       await update(id, editStudentForm);
       const refreshed = await fetchOne(id);
-      setStudent(refreshed);
+      if (refreshed) setStudent(refreshed);
       setEditingStudent(false);
       toast.success('Student updated');
     } catch (e: any) {

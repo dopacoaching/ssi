@@ -163,7 +163,9 @@ async function markLost({ check, copyIds, reason, userId }) {
   if (pending.length) {
     await BookCopy.bulkWrite(pending.map((id) => ({
       updateOne: {
-        filter: { _id: new ObjectId(id), campusId: check.campusId, status: 'AVAILABLE' },
+        // Untouched since the check closed: a copy issued/returned (or edited) since then was evidently
+        // around after the count, so it is skipped rather than marked lost.
+        filter: { _id: new ObjectId(id), campusId: check.campusId, status: 'AVAILABLE', updatedAt: { $lte: check.closedAt } },
         update: { $set: { status: 'LOST', lostAt: now, lostBy: by, lostReason: reason, lostSource: 'STOCK_CHECK', stockCheckId: check._id } },
       },
     })), { ordered: false });

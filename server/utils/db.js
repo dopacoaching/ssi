@@ -8,7 +8,8 @@ mongoose.set('strictQuery', true);
 // constraints real on fresh databases (local dev, staging, tests, DR restores)
 // instead of silently doing nothing. Production index changes go through a
 // migration.
-mongoose.set('autoIndex', process.env.NODE_ENV !== 'production');
+const { isProduction } = require('./env');
+mongoose.set('autoIndex', !isProduction);
 
 const uri = process.env.DATABASE_URL;
 

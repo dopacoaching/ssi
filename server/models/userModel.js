@@ -1,4 +1,4 @@
-const { User, normalize } = require('./schemas');
+const { User, Batch, normalize } = require('./schemas');
 const { clearAccount } = require('../utils/loginLock');
 const { orNotFound } = require('../utils/errors');
 const campusModel = require('./campusModel');
@@ -32,6 +32,12 @@ const update = (id, data) => {
   return User.findByIdAndUpdate(id, upd, { new: true }).lean().then(normalize).then(orNotFound('User'))
     .then(async (u) => {
       if (set.password !== undefined) await clearAccount('User', id).catch((e) => console.error('[lock] clear', e.message));
+      // Class teacher must stay an active TEACHER assigned to the batch: clear any batch this
+      // user no longer qualifies for (taken off the batch, deactivated, or role changed).
+      if (set.batchIds !== undefined || set.isActive !== undefined || set.role !== undefined) {
+        const keep = u.isActive && u.role === 'TEACHER' ? (u.batchIds || []) : [];
+        await Batch.updateMany({ classTeacherId: id, _id: { $nin: keep } }, { $set: { classTeacherId: null } });
+      }
       return u;
     });
 };

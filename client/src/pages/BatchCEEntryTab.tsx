@@ -318,8 +318,8 @@ export default function BatchCEEntryTab({ batches }: Props) {
             {(newMissingLeave > 0 || newMissingNotes > 0) && (
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 Students with no CE record for {MONTHS[m]} {y} yet:
-                {newMissingLeave > 0 && <> {newMissingLeave} without leave days will get 0 leave days.</>}
-                {newMissingNotes > 0 && <> {newMissingNotes} without a notes status will get Complete.</>}
+                {newMissingLeave > 0 && <> {newMissingLeave} without leave days will have attendance “Not recorded” (scores 0) until it is entered.</>}
+                {newMissingNotes > 0 && <> {newMissingNotes} without a notes status will have notes “Not recorded” (scores 0) until it is entered.</>}
               </p>
             )}
             <button type="submit" disabled={submitting || disabled || !!firstError}

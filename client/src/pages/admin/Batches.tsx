@@ -81,7 +81,10 @@ export default function Batches() {
     } finally { setSaving(false); }
   }
 
+  const [updating, setUpdating] = useState(false);
   async function handleUpdate(id: string) {
+    if (updating) return;   // ignore a double click while the save is in flight
+    setUpdating(true);
     // Campus is optional on edit so batches created before campuses existed can still be renamed;
     // an empty choice leaves the campus unchanged (server ignores an omitted campusId).
     const current = batches.find((x) => x.id === id);
@@ -97,6 +100,8 @@ export default function Batches() {
       toast.success('Batch updated');
     } catch (e: any) {
       toast.error(e.response?.data?.message || 'Failed to update batch');
+    } finally {
+      setUpdating(false);
     }
   }
 
@@ -175,7 +180,7 @@ export default function Batches() {
                             {classTeacherOptions(b)}
                           </select>
                           <div className="flex gap-3">
-                            <button onClick={() => handleUpdate(b.id)} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium">Save</button>
+                            <button disabled={updating} onClick={() => handleUpdate(b.id)} className="text-sm text-indigo-600 dark:text-indigo-400 font-medium">Save</button>
                             <button onClick={() => setEditId(null)} className="text-sm text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">Cancel</button>
                           </div>
                         </div>
@@ -276,7 +281,7 @@ export default function Batches() {
                           <td className="px-4 py-3 text-right">
                             {editId === b.id ? (
                               <span className="flex gap-3 justify-end">
-                                <button onClick={() => handleUpdate(b.id)} className="text-indigo-600 dark:text-indigo-400 hover:underline text-sm font-medium">Save</button>
+                                <button disabled={updating} onClick={() => handleUpdate(b.id)} className="text-indigo-600 dark:text-indigo-400 hover:underline text-sm font-medium">Save</button>
                                 <button onClick={() => setEditId(null)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 text-sm">Cancel</button>
                               </span>
                             ) : (

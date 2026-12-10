@@ -195,7 +195,7 @@ export default function Students() {
 
   const visible = user?.role === 'ADMIN'
     ? batches
-    : batches.filter((b) => user?.batchIds?.includes(b.id));
+    : batches; // the server already returns only this teacher's batches (fresh from the DB)
 
   async function handleExportAllMarks(type: 'excel' | 'pdf') {
     if (!selectedBatch) return;

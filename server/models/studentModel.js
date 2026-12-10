@@ -119,8 +119,7 @@ const findAllActive = async (batchIds) => {
 const create = (data) =>
   Student.create(data).then((doc) => {
     const obj = doc.toObject();
-    delete obj.password;
-    delete obj.role;
+    for (const k of ['password', 'role', 'tokenVersion', 'failedLogins', 'lockUntil']) delete obj[k];
     return normalize(obj);
   });
 

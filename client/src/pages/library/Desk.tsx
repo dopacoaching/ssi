@@ -259,10 +259,10 @@ function IssuePanel({ campusId, isAdmin, campusInfo, staffName, initialReg }: {
 
       {issued && (
         <Banner kind="success">
-          <p className="font-semibold">Issued {issued.loan.copy.catalogNumber} "{issued.loan.book.title}" to {issued.loan.student.fullName}</p>
+          <p className="font-semibold">Issued {issued.loan.copy.catalogNumber}{issued.loan.book?.title ? ` "${issued.loan.book.title}"` : ''}{issued.loan.student?.fullName ? ` to ${issued.loan.student.fullName}` : ''}</p>
           <p className="mt-0.5">Due date: <span className="font-semibold">{fmtYmd(issued.loan.dueDate)}</span></p>
           {!issued.student && <p className="text-xs mt-1 opacity-80">Issued. Refreshing the student card…</p>}
-          <button type="button" onClick={slip} className={`${primaryBtn} mt-3`}>Print slip</button>
+          {issued.loan.book && issued.loan.student && <button type="button" onClick={slip} className={`${primaryBtn} mt-3`}>Print slip</button>}
         </Banner>
       )}
 
@@ -417,7 +417,7 @@ function ReturnPanel({ campusId, isAdmin, initialCat }: { campusId: string; isAd
 
       {result && (
         <Banner kind="success" onClose={() => setResult(null)}>
-          <p className="font-semibold">Returned {result.loan.copy.catalogNumber} "{result.loan.book.title}" {result.student ? `from ${result.student.fullName}` : ''}</p>
+          <p className="font-semibold">Returned {result.loan.copy.catalogNumber}{result.loan.book?.title ? ` "${result.loan.book.title}"` : ''} {result.student ? `from ${result.student.fullName}` : ''}</p>
           {result.charges && result.student ? (
             <p className="mt-1">
               Fine created: <span className="font-semibold">{money(result.charges.filter((c) => c.type === 'LATE').reduce((s, c) => s + c.amount, 0))}</span>

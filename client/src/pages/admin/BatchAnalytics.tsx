@@ -25,7 +25,7 @@ export default function BatchAnalytics() {
 
   const visibleBatches = user?.role === 'ADMIN'
     ? batches
-    : batches.filter(b => user?.batchIds?.includes(b.id));
+    : batches; // the server already returns only this teacher's batches (fresh from the DB)
 
   useEffect(() => { fetchBatches().catch(() => {}); }, [fetchBatches]);
 
