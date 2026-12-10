@@ -7,6 +7,14 @@ const { computeCE, resolveMedCertDays, isRecorded } = require('../utils/ceScorin
 const { logAudit, logAuditMany } = require('../utils/audit');
 const { ok, created, badRequest, forbidden, notFound } = require('../views/response');
 
+// "Future" is judged on the IST calendar (the server runs in UTC on Vercel), matching the
+// test endpoints — otherwise 00:00–05:30 IST on the 1st rejects the new month.
+function isFutureMonthIST(m, y) {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const cy = d.getUTCFullYear(), cm = d.getUTCMonth() + 1;
+  return y > cy || (y === cy && m > cm);
+}
+
 const MONTHS = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const VALID_NOTES_STATUSES = new Set(['COMPLETE', 'PARTIAL', 'INCOMPLETE']);
 
@@ -166,8 +174,8 @@ async function upsert(req, res) {
   }
 
   const m = Number(month), y = Number(year);
-  if (!isFinite(m) || m < 1 || m > 12) return badRequest(res, 'Month must be 1–12');
-  if (!isFinite(y) || y < 2000) return badRequest(res, 'Year must be 2000 or later');
+  if (!Number.isInteger(m) || m < 1 || m > 12) return badRequest(res, 'Month must be 1–12');
+  if (!Number.isInteger(y) || y < 2000) return badRequest(res, 'Year must be 2000 or later');
   const leave = Number(leaveDays);
   // Half-days are allowed, so leave days may be fractional (e.g. 1.5).
   if (!Number.isFinite(leave) || leave < 0)
@@ -175,8 +183,7 @@ async function upsert(req, res) {
   const medParsed = parseMedCertDays(req.body, leave);
   if (medParsed.error) return badRequest(res, medParsed.error);
 
-  const now = new Date();
-  if (y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1)) {
+  if (isFutureMonthIST(m, y)) {
     return badRequest(res, 'CE record month cannot be in the future');
   }
 
@@ -245,8 +252,7 @@ function parseBatchMonth(req, res, month, year) {
   const m = Number(month), y = Number(year);
   if (!Number.isInteger(m) || m < 1 || m > 12) { badRequest(res, 'Month must be 1–12'); return null; }
   if (!Number.isInteger(y) || y < 2000) { badRequest(res, 'Year must be 2000 or later'); return null; }
-  const now = new Date();
-  if (y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1)) {
+  if (isFutureMonthIST(m, y)) {
     badRequest(res, 'CE record month cannot be in the future'); return null;
   }
   return { m, y };

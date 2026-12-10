@@ -23,7 +23,8 @@ const dayStart = (ymd) => new Date(`${ymd}T00:00:00+05:30`);
 async function computeBulk({ campusId, from, to, session }) {
   // Cap: one transaction must stay within MongoDB's time/size limits. Fetch one extra to detect overflow.
   const loans = await Loan.find({
-    campusId, status: { $in: ['RETURNED', 'LOST'] }, dueDate: { $lt: to },
+    // Only late loans can carry a LATE charge to waive; on-time returns must not count toward the cap.
+    campusId, status: { $in: ['RETURNED', 'LOST'] }, dueDate: { $lt: to }, fineDays: { $gt: 0 },
     $or: [{ returnedAt: { $gte: dayStart(from) } }, { lostAt: { $gte: dayStart(from) } }],
   }).select('dueDate returnedAt lostAt finePerDay waivedRanges').limit(MAX_BULK_LOANS + 1).session(session || null).lean();
   if (loans.length > MAX_BULK_LOANS) {

@@ -28,7 +28,8 @@ async function add(req, res) {
   const student = await guardStudent(req, res);
   if (!student) return;
   const { category, text, isFlagged = false } = req.body;
-  if (!category || !text) return badRequest(res, 'Category and text required');
+  if (typeof category !== 'string' || !category.trim() || typeof text !== 'string' || !text.trim())
+    return badRequest(res, 'Category and text required');
   if (category.length > 100)  return badRequest(res, 'Category must be 100 characters or fewer');
   if (text.length > 2000)     return badRequest(res, 'Remark text must be 2000 characters or fewer');
   const remark = await remarkModel.create({

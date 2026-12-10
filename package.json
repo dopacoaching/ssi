@@ -11,7 +11,7 @@
     "build:server": "cd server && npm install",
     "install:all": "npm install && cd client && npm install && cd ../server && npm install",
     "start": "cd server && node index.js",
-    "vercel-build": "npm install && cd server && npm install && cd ../client && npm install && npm run build"
+    "vercel-build": "npm install && cd server && npm install && cd ../client && npm install --include=dev && npm run build"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

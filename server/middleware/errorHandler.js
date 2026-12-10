@@ -1,3 +1,4 @@
+const { isProduction } = require('../utils/env');
 const { logError } = require('../utils/audit');
 
 // Mongo duplicate-key (E11000) — index field(s) → user-facing message
@@ -72,7 +73,6 @@ function errorHandler(err, req, res, next) {
   }
 
   const status = err.status || 500;
-  const isProduction = process.env.NODE_ENV === 'production';
   const message = isProduction && status === 500
     ? 'Internal server error'
     : err.message || 'Internal server error';

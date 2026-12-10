@@ -118,7 +118,7 @@ export default function StudentPortal() {
           <div className="flex items-center gap-3">
             <ThemeToggle />
             <button
-              onClick={() => { logout(); navigate('/student/login'); }}
+              onClick={async () => { try { await logout(); } catch { /* offline: still leave the portal */ } navigate('/student/login'); }}
               className="text-xs font-bold text-slate-400 dark:text-gray-500 hover:text-slate-900 dark:hover:text-gray-100 transition-colors"
             >
               Logout

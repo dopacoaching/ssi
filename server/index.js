@@ -16,7 +16,8 @@ const app = express();
 // buckets all clients together — one shared login/refresh quota for everyone.
 app.set('trust proxy', 1);
 
-const allowedOrigin = process.env.CLIENT_URL || (process.env.NODE_ENV !== 'production' ? 'http://localhost:5173' : null);
+const { isProduction } = require('./utils/env');
+const allowedOrigin = process.env.CLIENT_URL || (!isProduction ? 'http://localhost:5173' : null);
 if (!allowedOrigin) {
   console.error('[startup] CLIENT_URL environment variable is not set — cannot start in production');
   throw new Error('CLIENT_URL must be set in production');
@@ -67,7 +68,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.VERCEL) {
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
-if (process.env.NODE_ENV !== 'production') {
+if (!isProduction) {
   app.listen(PORT, () => console.log(`Server on http://localhost:${PORT}`));
 }
 

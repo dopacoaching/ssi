@@ -199,7 +199,7 @@ export default function CollectPaymentModal({ studentId, campusId, onClose, onDo
               <p className="text-xs mt-1 opacity-80">The receipt was sent to the printer. Use the button if it did not print.</p>
             </Banner>
             <div className="flex gap-2 justify-end">
-              <button type="button" onClick={() => printReceipt(saved)} className={primaryBtn}>Print receipt</button>
+              <button type="button" onClick={() => { try { printReceipt(saved); } catch { toast.error('Receipt details are not available yet — reprint it from Payments.'); } }} className={primaryBtn}>Print receipt</button>
               <button type="button" onClick={onClose} className={ghostBtn}>Close</button>
             </div>
           </div>

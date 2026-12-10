@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import api from '../utils/api';
 
 export interface AuditEntry {
@@ -29,7 +29,9 @@ export function useAudit() {
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState<string | null>(null);
 
+  const latestReq = useRef(0);
   const fetch = useCallback(async (filters: AuditFilters = {}) => {
+    const reqId = ++latestReq.current;
     setLoading(true);
     setError(null);
     try {
@@ -42,12 +44,14 @@ export function useAudit() {
       if (filters.from)   params.from   = filters.from;
       if (filters.to)     params.to     = filters.to;
       const res = await api.get('/admin/audit', { params });
+      if (reqId !== latestReq.current) return;   // a newer search/page superseded this one
       setItems(res.data.data.items);
       setTotal(res.data.data.total);
     } catch (e: any) {
+      if (reqId !== latestReq.current) return;
       setError(e.response?.data?.message || 'Failed to load audit log');
     } finally {
-      setLoading(false);
+      if (reqId === latestReq.current) setLoading(false);
     }
   }, []);
 

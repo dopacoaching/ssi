@@ -218,7 +218,7 @@ async function addWeekly(req, res) {
   const effectiveType = testType || 'Theory';
   if (effectiveType !== 'MCQ' && !VALID_SUBJECTS.has(subject.toLowerCase()))
     return badRequest(res, `subject must be one of: Physics, Chemistry, Math, Biology, Language 1, Language 2, Psychology, Computer Science`);
-  if (Number(maxMarks) <= 0)
+  if (!isFinite(Number(maxMarks)) || Number(maxMarks) <= 0)
     return badRequest(res, "maxMarks must be positive");
   if (!isFinite(Number(marks)) || Number(marks) < 0)
     return badRequest(res, "marks must be a non-negative number");
@@ -290,7 +290,7 @@ async function addMonthly(req, res) {
   const effectiveType = testType || 'Theory';
   if (effectiveType !== 'MCQ' && !VALID_SUBJECTS.has(subject.toLowerCase()))
     return badRequest(res, `subject must be one of: Physics, Chemistry, Math, Biology, Language 1, Language 2, Psychology, Computer Science`);
-  if (Number(maxMarks) <= 0)
+  if (!isFinite(Number(maxMarks)) || Number(maxMarks) <= 0)
     return badRequest(res, "maxMarks must be positive");
   if (!isFinite(Number(marks)) || Number(marks) < 0)
     return badRequest(res, "marks must be a non-negative number");
@@ -364,7 +364,7 @@ async function bulkAdd(req, res) {
   const effectiveType = testType || 'Theory';
   if (effectiveType !== 'MCQ' && !VALID_SUBJECTS.has(subject.toLowerCase()))
     return badRequest(res, `subject must be one of: Physics, Chemistry, Math, Biology, Language 1, Language 2, Psychology, Computer Science`);
-  if (Number(maxMarks) <= 0)
+  if (!isFinite(Number(maxMarks)) || Number(maxMarks) <= 0)
     return badRequest(res, "maxMarks must be positive");
   if (!isFinite(Number(maxMarks)))
     return badRequest(res, "maxMarks must be a finite number");
@@ -385,7 +385,8 @@ async function bulkAdd(req, res) {
   const validStudentIds = new Set(batchStudents.map(s => String(s._id)));
 
   let createdCount = 0,
-    skippedCount = 0;
+    skippedCount = 0,
+    duplicateCount = 0;
   const affectedStudents = new Set();
 
   if (isWeekly) {
@@ -420,7 +421,9 @@ async function bulkAdd(req, res) {
       if (isBlankMark(entry.marks)) continue;
       if (!validStudentIds.has(entry.studentId)) { skippedCount++; continue; }
       if (duplicateSet.has(entry.studentId)) {
-        skippedCount++;
+        duplicateCount++;
+        // Already saved (e.g. by an earlier attempt that failed before CE was synced): re-sync anyway.
+        affectedStudents.add(`${entry.studentId}:${targetMonth}:${targetYear}`);
         continue;
       }
       duplicateSet.add(entry.studentId); // same student twice in one request
@@ -473,7 +476,8 @@ async function bulkAdd(req, res) {
       if (isBlankMark(entry.marks)) continue;
       if (!validStudentIds.has(entry.studentId)) { skippedCount++; continue; }
       if (duplicateSet.has(entry.studentId)) {
-        skippedCount++;
+        duplicateCount++;
+        affectedStudents.add(`${entry.studentId}:${m}:${y}`);
         continue;
       }
       duplicateSet.add(entry.studentId); // same student twice in one request
@@ -501,13 +505,13 @@ async function bulkAdd(req, res) {
   if (createdCount > 0) {
     const period = isWeekly ? weekDate : `${MONTHS[Number(month)]} ${year}`;
     logAudit(req, 'CREATE', isWeekly ? 'WeeklyTest' : 'MonthlyTest', batchId,
-      `Bulk added ${createdCount} ${testType || 'Theory'} ${subject} tests for batch (${period})${skippedCount ? `, ${skippedCount} skipped` : ''}`);
+      `Bulk added ${createdCount} ${testType || 'Theory'} ${subject} tests for batch (${period})${duplicateCount ? `, ${duplicateCount} already existed` : ''}${skippedCount ? `, ${skippedCount} skipped` : ''}`);
   }
 
   return ok(
     res,
-    { created: createdCount, skipped: skippedCount },
-    `${createdCount} test(s) added${skippedCount ? `, ${skippedCount} skipped (duplicate)` : ""}`,
+    { created: createdCount, skipped: skippedCount + duplicateCount, duplicates: duplicateCount },
+    `${createdCount} test(s) added${duplicateCount ? `, ${duplicateCount} already existed` : ""}${skippedCount ? `, ${skippedCount} skipped (not in this batch)` : ""}`,
   );
 }
 
@@ -546,7 +550,7 @@ async function updateWeekly(req, res) {
   const resolvedMaxMarks = maxMarks !== undefined ? Number(maxMarks) : test.maxMarks;
   if (marks !== undefined && (!isFinite(resolvedMarks) || resolvedMarks < 0))
     return badRequest(res, "marks must be a non-negative number");
-  if (maxMarks !== undefined && resolvedMaxMarks <= 0)
+  if (maxMarks !== undefined && (!isFinite(resolvedMaxMarks) || resolvedMaxMarks <= 0))
     return badRequest(res, "maxMarks must be positive");
   if (resolvedMarks > resolvedMaxMarks)
     return badRequest(res, "marks cannot exceed maxMarks");
@@ -628,7 +632,7 @@ async function updateMonthly(req, res) {
   const resolvedMaxMarks = maxMarks !== undefined ? Number(maxMarks) : test.maxMarks;
   if (marks !== undefined && (!isFinite(resolvedMarks) || resolvedMarks < 0))
     return badRequest(res, "marks must be a non-negative number");
-  if (maxMarks !== undefined && resolvedMaxMarks <= 0)
+  if (maxMarks !== undefined && (!isFinite(resolvedMaxMarks) || resolvedMaxMarks <= 0))
     return badRequest(res, "maxMarks must be positive");
   if (resolvedMarks > resolvedMaxMarks)
     return badRequest(res, "marks cannot exceed maxMarks");

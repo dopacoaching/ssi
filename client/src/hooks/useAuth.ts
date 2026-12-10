@@ -14,8 +14,8 @@ export function useAuth() {
   }, [dispatch]);
 
   const logout = useCallback(async () => {
-    await api.post('/auth/logout');
-    dispatch(clearUser());
+    // Clear local state even if the request fails (offline), so the user is really logged out here.
+    try { await api.post('/auth/logout'); } finally { dispatch(clearUser()); }
   }, [dispatch]);
 
   const restore = useCallback(async () => {

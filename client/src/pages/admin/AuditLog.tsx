@@ -4,7 +4,7 @@ import Layout from '../../components/Layout';
 import { useAudit, AuditFilters } from '../../hooks/useAudit';
 
 const ACTIONS  = ['CREATE', 'UPDATE', 'DELETE', 'LOGIN', 'ERROR', 'FAILED_LOGIN'];
-const ENTITIES = ['Student', 'WeeklyTest', 'MonthlyTest', 'CERecord', 'Batch', 'Teacher', 'Remark', 'BatchApproval', 'User', 'Auth', 'System', 'Campus', 'LibrarySettings', 'Book', 'BookCopy', 'Loan', 'Charge', 'Payment', 'Waiver', 'FinePeriod', 'StockCheck'];
+const ENTITIES = ['Student', 'WeeklyTest', 'MonthlyTest', 'CERecord', 'Batch', 'Teacher', 'Remark', 'BatchApproval', 'User', 'Auth', 'System', 'Campus', 'LibrarySettings', 'Book', 'BookCopy', 'Loan', 'Charge', 'Payment', 'Waiver', 'FinePeriod', 'StockCheck', 'BatchWorkingDays', 'Tablet', 'TabLog'];
 const PAGE_SIZE = 50;
 
 const inputCls = 'border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400';
@@ -22,6 +22,7 @@ const ROLE_BADGE: Record<string, string> = {
   ADMIN:   'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-400',
   TEACHER: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400',
   STUDENT: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400',
+  LIBRARIAN: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-400',
 };
 
 function fmt(iso: string) {

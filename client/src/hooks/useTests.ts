@@ -85,11 +85,11 @@ export function useTests(studentId: string) {
 export function useBatchTests() {
   const [submitting, setSubmitting] = useState(false);
 
-  const bulkAdd = useCallback(async (batchId: string, payload: BulkTestPayload): Promise<{ created: number; skipped: number }> => {
+  const bulkAdd = useCallback(async (batchId: string, payload: BulkTestPayload): Promise<{ created: number; skipped: number; duplicates?: number }> => {
     setSubmitting(true);
     try {
       const { data } = await api.post(`/batches/${batchId}/tests/bulk`, payload);
-      return data.data as { created: number; skipped: number };
+      return data.data as { created: number; skipped: number; duplicates?: number };
     } finally { setSubmitting(false); }
   }, []);
 

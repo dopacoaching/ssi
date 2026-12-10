@@ -55,7 +55,18 @@ async function runSweep(now) {
   const campusById = new Map(campuses.map((c) => [String(c._id), c]));
   const cutoffOf = (log) => (log.campusId && campusById.get(String(log.campusId))?.tabCutoffTime) || DEFAULT_CUTOFF;
 
-  const overdue = candidates.filter((l) => isOverdue(l, cutoffOf(l), now));
+  let overdue = candidates.filter((l) => isOverdue(l, cutoffOf(l), now));
+  if (overdue.length === 0) return 0;
+
+  // Deactivated students / batches are hidden from the tracker, so an alert about them could
+  // never be cleared from the UI: leave their logs out of alerts.
+  const [activeStudents, activeBatches] = await Promise.all([
+    Student.find({ _id: { $in: [...new Set(overdue.map((l) => String(l.studentId)))] }, isActive: true }).select('_id').lean(),
+    Batch.find({ _id: { $in: [...new Set(overdue.map((l) => String(l.batchId)))] }, isActive: true }).select('_id').lean(),
+  ]);
+  const okStudents = new Set(activeStudents.map((s) => String(s._id)));
+  const okBatches = new Set(activeBatches.map((b) => String(b._id)));
+  overdue = overdue.filter((l) => okStudents.has(String(l.studentId)) && okBatches.has(String(l.batchId)));
   if (overdue.length === 0) return 0;
 
   // Claim, notify, then mark alerted — in that order, so a failure part-way never leaves a

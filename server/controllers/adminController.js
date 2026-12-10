@@ -28,7 +28,8 @@ async function listBatches(req, res) {
 }
 
 async function createBatch(req, res) {
-  const { name, year, campusId } = req.body;
+  const { year, campusId } = req.body;
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   if (!name || !year) return badRequest(res, 'Name and year required');
   const { campus, error } = await resolveCampus(campusId);
   if (error) return badRequest(res, error);
@@ -111,13 +112,17 @@ async function updateTeacher(req, res) {
   const existing = await userModel.findById(req.params.id);
   if (!existing || existing.role !== 'TEACHER') return notFound(res, 'Teacher not found');
   const { name, batchIds, isActive, password } = req.body;
+  if (password !== undefined && password !== null && password !== '' && typeof password !== 'string')
+    return badRequest(res, 'Password must be a string');
   if (password && password.length < 8) return badRequest(res, 'Password must be at least 8 characters');
+  if (name !== undefined && (typeof name !== 'string' || !name.trim()))
+    return badRequest(res, 'Name cannot be empty');
   if (batchIds !== undefined && !Array.isArray(batchIds))
     return badRequest(res, 'batchIds must be an array');
   if (isActive !== undefined && typeof isActive !== 'boolean')
     return badRequest(res, 'isActive must be a boolean');
   const data = {};
-  if (name      !== undefined) data.name      = name;
+  if (name      !== undefined) data.name      = name.trim();
   if (batchIds  !== undefined) data.batchIds  = batchIds;
   if (isActive  !== undefined) data.isActive  = isActive;
   if (password)                data.password  = await bcrypt.hash(password, 12);
@@ -293,6 +298,7 @@ async function setBatchWorkingDays(req, res) {
   if (req.user.role === 'TEACHER' && !req.user.batchIds.includes(id)) {
     return forbidden(res);
   }
+  if (!(await batchModel.findById(id))) return notFound(res, 'Batch not found');
 
   if (month == null || year == null || workingDays == null) {
     return badRequest(res, 'Month, year and working days are required');
@@ -305,8 +311,8 @@ async function setBatchWorkingDays(req, res) {
   // by the month's day count, so only require a positive whole number.
   if (!Number.isInteger(wd) || wd < 1) return badRequest(res, 'Working days must be a whole number of 1 or more');
 
-  const now = new Date();
-  if (y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth() + 1)) {
+  const ist = new Date(Date.now() + 5.5 * 3600 * 1000);   // judge "future" on the IST calendar
+  if (y > ist.getUTCFullYear() || (y === ist.getUTCFullYear() && m > ist.getUTCMonth() + 1)) {
     return badRequest(res, 'Cannot set working days for a future month');
   }
 
@@ -367,8 +373,9 @@ async function transferStudents(req, res) {
     return notFound(res, 'Target batch not found');
   }
 
+  if (studentIds.length > 1000) return badRequest(res, 'At most 1000 students per transfer');
   const result = await Student.updateMany(
-    { _id: { $in: studentIds } },
+    { _id: { $in: studentIds }, isActive: true },
     { batchId: targetBatchId }
   );
   const moved = result.modifiedCount;
