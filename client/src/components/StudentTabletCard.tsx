@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useTabs, StudentTab } from '../hooks/useTabs';
 
@@ -11,7 +10,7 @@ function fmt(iso: string | null) {
 }
 
 export default function StudentTabletCard({ studentId }: { studentId: string }) {
-  const { fetchStudentTab, setDayScholar } = useTabs();
+  const { fetchStudentTab, setFlags } = useTabs();
   const [data, setData] = useState<StudentTab | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -22,13 +21,15 @@ export default function StudentTabletCard({ studentId }: { studentId: string }) 
   }, [fetchStudentTab, studentId]);
   useEffect(() => { load(); }, [load]);
 
-  async function toggle() {
+  async function toggle(key: 'isDayScholar' | 'noTablet') {
     if (!data) return;
+    const value = !data[key];
     setSaving(true);
     try {
-      const r = await setDayScholar([studentId], !data.isDayScholar);
+      const r = await setFlags([studentId], { [key]: value });
       if (r.skipped.length) toast.error(r.skipped[0].reason);
-      else toast.success(!data.isDayScholar ? 'Marked as day scholar' : 'Day scholar removed');
+      else if (key === 'isDayScholar') toast.success(value ? 'Marked as day scholar' : 'Day scholar removed');
+      else toast.success(value ? 'Marked as no tablet' : 'No tablet removed');
       load();
     } catch (e: any) {
       toast.error(e.response?.data?.message || 'Failed to update');
@@ -43,23 +44,21 @@ export default function StudentTabletCard({ studentId }: { studentId: string }) 
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <p className="text-xs text-gray-400 dark:text-gray-500 font-bold uppercase tracking-wider mb-1">Tablet</p>
-          {data.isDayScholar ? (
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">Day scholar — no tablet</p>
-          ) : data.tablet ? (
-            <p className="text-sm text-gray-700 dark:text-gray-200">
-              <span className="font-mono font-semibold">{data.tablet.assetTag}</span>
-              {data.tablet.model && <span className="text-gray-400"> · {data.tablet.model}</span>}
-              {data.tablet.serialNumber && <span className="text-gray-400"> · S/N {data.tablet.serialNumber}</span>}
-            </p>
-          ) : (
-            <p className="text-sm text-gray-500 dark:text-gray-400">No tablet assigned. <Link to="/tabs/devices" className="text-indigo-600 dark:text-indigo-400 font-medium">Assign one</Link></p>
-          )}
+          <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
+            {data.isDayScholar ? 'Day scholar — no tablet' : data.noTablet ? 'No tablet' : 'Gets a tablet daily'}
+          </p>
           <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Return cutoff {data.cutoffTime}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 min-h-[44px] cursor-pointer">
-          <input type="checkbox" checked={data.isDayScholar} disabled={saving} onChange={toggle} className="w-5 h-5" />
-          Day scholar
-        </label>
+        <div className="flex flex-col">
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 min-h-[44px] cursor-pointer">
+            <input type="checkbox" checked={data.isDayScholar} disabled={saving} onChange={() => toggle('isDayScholar')} className="w-5 h-5" />
+            Day scholar
+          </label>
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 min-h-[44px] cursor-pointer">
+            <input type="checkbox" checked={data.noTablet} disabled={saving} onChange={() => toggle('noTablet')} className="w-5 h-5" />
+            No tablet
+          </label>
+        </div>
       </div>
       {data.logs.length > 0 && (
         <details className="mt-2">

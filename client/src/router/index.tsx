@@ -21,7 +21,6 @@ const BookDetail       = lazy(() => import('../pages/library/BookDetail'));
 const BulkUpload       = lazy(() => import('../pages/library/BulkUpload'));
 const Desk             = lazy(() => import('../pages/library/Desk'));
 const TabTracker       = lazy(() => import('../pages/tabs/TabTracker'));
-const Tablets          = lazy(() => import('../pages/tabs/Tablets'));
 const Overdue          = lazy(() => import('../pages/library/Overdue'));
 const StudentLibrary   = lazy(() => import('../pages/library/StudentLibrary'));
 const Fines            = lazy(() => import('../pages/library/Fines'));
@@ -88,7 +87,6 @@ const router = createBrowserRouter([
   { path: '/library/catalog/upload', element: <ProtectedRoute libraryAccess><BulkUpload /></ProtectedRoute> },
   { path: '/library/desk', element: <ProtectedRoute libraryAccess><Desk /></ProtectedRoute> },
   { path: '/tabs', element: <ProtectedRoute role={['ADMIN', 'TEACHER']}><TabTracker /></ProtectedRoute> },
-  { path: '/tabs/devices', element: <ProtectedRoute role={['ADMIN', 'TEACHER']}><Tablets /></ProtectedRoute> },
   { path: '/library/overdue', element: <ProtectedRoute libraryAccess><Overdue /></ProtectedRoute> },
   { path: '/library/fines', element: <ProtectedRoute libraryAccess><Fines /></ProtectedRoute> },
   { path: '/library/payments', element: <ProtectedRoute libraryAccess><Payments /></ProtectedRoute> },
