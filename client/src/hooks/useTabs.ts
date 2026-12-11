@@ -4,7 +4,7 @@ import api from '../utils/api';
 export type TabCategory = 'DAY_SCHOLAR' | 'NO_TAB' | 'NOT_ISSUED' | 'ISSUED' | 'COLLECTED';
 
 export interface TabLogView {
-  id: string; date: string; status: 'ISSUED' | 'COLLECTED'; assetTag: string;
+  id: string; date: string; status: 'ISSUED' | 'COLLECTED';
   issuedAt: string; issuedBy: { id: string; name: string };
   collectedAt: string | null; collectedBy: { id: string; name: string } | null;
   overdue: boolean; alertedAt: string | null;

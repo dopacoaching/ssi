@@ -5,7 +5,7 @@ export interface NotificationView {
   id: string; type: string; title: string; body: string; link: string;
   meta: {
     batchId?: string; batchName?: string; campusId?: string; date?: string;
-    students?: { id: string; fullName: string; regNumber: string; assetTag: string }[];
+    students?: { id: string; fullName: string; regNumber: string }[];
   };
   readAt: string | null; createdAt: string; updatedAt: string;
 }
