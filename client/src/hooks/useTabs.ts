@@ -15,7 +15,7 @@ export interface TabStudentRow {
   id: string; fullName: string; regNumber: string; photo: string | null;
   batchId: string; batchName: string; campusId: string | null; cutoffTime: string;
   isDayScholar: boolean;
-  tablet: { id: string; assetTag: string; serialNumber: string; model: string } | null;
+  noTablet: boolean;
   dayLog: TabLogView | null;
   openLog: TabLogView | null;
   category: TabCategory;
@@ -38,27 +38,14 @@ export interface TabSkipped { studentId: string; fullName?: string; reason: stri
 
 export interface TabIssueResult { issued: TabLogView[]; skipped: TabSkipped[] }
 export interface TabCollectResult { collected: TabLogView[]; skipped: TabSkipped[] }
-export interface DayScholarResult { updated: string[]; unassignedTablets: string[]; skipped: TabSkipped[] }
+export interface TabFlagsResult { updated: string[]; skipped: TabSkipped[] }
+export interface TabFlags { isDayScholar?: boolean; noTablet?: boolean }
 
 export interface StudentTab {
   isDayScholar: boolean;
-  tablet: { id: string; assetTag: string; serialNumber: string; model: string } | null;
+  noTablet: boolean;
   logs: TabLogView[];
   cutoffTime: string;
-}
-
-export interface TabletRow {
-  id: string; assetTag: string; serialNumber: string; model: string; notes: string;
-  isActive: boolean;
-  student: { id: string; fullName: string; regNumber: string; batchId: string; batchName: string } | null;
-  openLog: boolean;
-}
-
-export type TabletStatusFilter = 'assigned' | 'unassigned' | 'inactive' | 'all';
-
-export interface TabletPayload {
-  assetTag?: string; serialNumber?: string; model?: string; notes?: string;
-  studentId?: string | null; isActive?: boolean;
 }
 
 // Matches MAX_IDS in server/controllers/tabController.js.
@@ -106,12 +93,12 @@ export function useTabs() {
     return data.data as TabLogView | { deleted: true };
   }, []);
 
-  const setDayScholar = useCallback(async (studentIds: string[], isDayScholar: boolean) => {
-    const out: DayScholarResult = { updated: [], unassignedTablets: [], skipped: [] };
+  const setFlags = useCallback(async (studentIds: string[], flags: TabFlags) => {
+    const out: TabFlagsResult = { updated: [], skipped: [] };
     for (const ids of chunks(studentIds)) {
-      const { data } = await api.patch('/tabs/students/day-scholar', { studentIds: ids, isDayScholar });
-      const r = data.data as DayScholarResult;
-      out.updated.push(...r.updated); out.unassignedTablets.push(...r.unassignedTablets); out.skipped.push(...r.skipped);
+      const { data } = await api.patch('/tabs/students/flags', { studentIds: ids, ...flags });
+      const r = data.data as TabFlagsResult;
+      out.updated.push(...r.updated); out.skipped.push(...r.skipped);
     }
     return out;
   }, []);
@@ -121,24 +108,5 @@ export function useTabs() {
     return data.data as StudentTab;
   }, []);
 
-  const fetchTablets = useCallback(async (params: { q?: string; status?: TabletStatusFilter; batchId?: string } = {}) => {
-    const clean: Record<string, string> = {};
-    if (params.q) clean.q = params.q;
-    if (params.status) clean.status = params.status;
-    if (params.batchId) clean.batchId = params.batchId;
-    const { data } = await api.get('/tabs/tablets', { params: clean });
-    return data.data as TabletRow[];
-  }, []);
-
-  const createTablet = useCallback(async (payload: TabletPayload & { assetTag: string }) => {
-    const { data } = await api.post('/tabs/tablets', payload);
-    return data.data as TabletRow;
-  }, []);
-
-  const updateTablet = useCallback(async (id: string, payload: Omit<TabletPayload, 'assetTag'>) => {
-    const { data } = await api.patch(`/tabs/tablets/${id}`, payload);
-    return data.data as TabletRow;
-  }, []);
-
-  return { fetchOverview, issue, collect, undo, setDayScholar, fetchStudentTab, fetchTablets, createTablet, updateTablet };
+  return { fetchOverview, issue, collect, undo, setFlags, fetchStudentTab };
 }

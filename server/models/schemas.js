@@ -356,6 +356,7 @@ const studentSchema = new Schema({
   role:      { type: String, enum: ROLES, default: 'STUDENT' },
   isActive:  { type: Boolean, default: true },
   isDayScholar: { type: Boolean, default: false },
+  noTablet:     { type: Boolean, default: false },
   tokenVersion: { type: Number, default: 0 },   // bumped to revoke all refresh tokens
   failedLogins: { type: Number, default: 0 },
   lockUntil:    { type: Date, default: null },
@@ -474,7 +475,7 @@ const tabActorSchema = new Schema({ id: String, name: String }, { _id: false });
 
 const tabLogSchema = new Schema({
   studentId:   { type: ObjectId, ref: 'Student', required: true },
-  tabletId:    { type: ObjectId, ref: 'Tablet', required: true },
+  tabletId:    { type: ObjectId, ref: 'Tablet', default: null },
   assetTag:    { type: String, default: '' },
   batchId:     { type: ObjectId, ref: 'Batch', required: true },
   campusId:    { type: ObjectId, ref: 'Campus', default: null },

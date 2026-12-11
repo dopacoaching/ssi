@@ -5,7 +5,7 @@ import Layout from '../../components/Layout';
 import EmptyState from '../../components/EmptyState';
 import ConfirmModal from '../../components/ConfirmModal';
 import {
-  useTabs, TabOverview, TabStudentRow, TabSkipped,
+  useTabs, TabOverview, TabStudentRow, TabSkipped, TabFlags,
 } from '../../hooks/useTabs';
 
 type Mode = 'DIST' | 'COLLECT';
@@ -43,51 +43,10 @@ function matches(r: TabStudentRow, f: Filter) {
   }
 }
 
-interface Report { title: string; skipped: TabSkipped[]; extra?: string }
-
-function AssignInline({ row, onDone }: { row: TabStudentRow; onDone: () => void }) {
-  const { fetchTablets, createTablet, updateTablet } = useTabs();
-  const [open, setOpen] = useState(false);
-  const [tag, setTag] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    const assetTag = tag.trim().toUpperCase();
-    if (!assetTag) return;
-    setBusy(true);
-    try {
-      const found = (await fetchTablets({ q: assetTag, status: 'all' })).find((t) => t.assetTag === assetTag);
-      if (found) {
-        if (!found.isActive) { toast.error('That tablet is deactivated'); return; }
-        if (found.student) { toast.error(`${assetTag} is already assigned to ${found.student.fullName}`); return; }
-        await updateTablet(found.id, { studentId: row.id });
-      } else {
-        await createTablet({ assetTag, studentId: row.id });
-      }
-      toast.success(`${assetTag} assigned to ${row.fullName}`);
-      setOpen(false); setTag('');
-      onDone();
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to assign tablet');
-    } finally { setBusy(false); }
-  }
-
-  if (!open) {
-    return <button onClick={() => setOpen(true)} className={ghostBtn}>Assign tablet</button>;
-  }
-  return (
-    <form onSubmit={submit} className="flex gap-2 items-center">
-      <input autoFocus value={tag} onChange={(e) => setTag(e.target.value.toUpperCase())} placeholder="Asset tag"
-        maxLength={40} className={`${inputCls} w-32 font-mono min-h-[44px]`} aria-label="Asset tag" />
-      <button type="submit" disabled={busy || !tag.trim()} className={primaryBtn}>{busy ? '…' : 'Save'}</button>
-      <button type="button" onClick={() => setOpen(false)} className="text-sm text-gray-400 px-2 min-h-[44px]">Cancel</button>
-    </form>
-  );
-}
+interface Report { title: string; skipped: TabSkipped[] }
 
 export default function TabTracker() {
-  const { fetchOverview, issue, collect, undo, setDayScholar } = useTabs();
+  const { fetchOverview, issue, collect, undo, setFlags } = useTabs();
   const [params, setParams] = useSearchParams();
 
   const today = istToday();
@@ -165,10 +124,10 @@ export default function TabTracker() {
     return campusId ? list.filter((b) => b.campusId === campusId) : list;
   }, [data, campusId]);
 
-  function showResult(title: string, done: number, skipped: TabSkipped[], extra?: string) {
+  function showResult(title: string, done: number, skipped: TabSkipped[]) {
     if (done > 0) toast.success(`${title}: ${done}`);
     if (done === 0 && skipped.length === 0) toast('Nothing to do');
-    setReport(skipped.length > 0 || extra ? { title: `${title}: ${done} done, ${skipped.length} skipped`, skipped, extra } : null);
+    setReport(skipped.length > 0 ? { title: `${title}: ${done} done, ${skipped.length} skipped`, skipped } : null);
   }
 
   async function run(fn: () => Promise<void>) {
@@ -192,10 +151,9 @@ export default function TabTracker() {
     setSelected(new Set());
     await load(true);
   });
-  const doDayScholar = (value: boolean) => run(async () => {
-    const r = await setDayScholar(Array.from(selected), value);
-    showResult(value ? 'Marked day scholar' : 'Removed day scholar', r.updated.length, r.skipped,
-      r.unassignedTablets.length ? `Tablets unassigned: ${r.unassignedTablets.join(', ')}` : undefined);
+  const doFlag = (label: string, flags: TabFlags) => run(async () => {
+    const r = await setFlags(Array.from(selected), flags);
+    showResult(label, r.updated.length, r.skipped);
     setSelected(new Set());
     await load(true);
   });
@@ -254,7 +212,6 @@ export default function TabTracker() {
               {fmtDay(date)}{readOnly ? ' (view only)' : ''}{cutoffLabel ? ` · Return cutoff ${cutoffLabel}` : ''}
             </p>
           </div>
-          <Link to="/tabs/devices" className="text-sm font-medium text-indigo-600 dark:text-indigo-400 px-2 py-2">Manage tablets →</Link>
         </div>
 
         <div className="flex flex-wrap gap-2 mb-4">
@@ -339,8 +296,10 @@ export default function TabTracker() {
             )}
             {selIds.length > 0 && (
               <>
-                <button disabled={busy} onClick={() => doDayScholar(true)} className={ghostBtn}>Mark day scholar</button>
-                <button disabled={busy} onClick={() => doDayScholar(false)} className={ghostBtn}>Remove day scholar</button>
+                <button disabled={busy} onClick={() => doFlag('Marked day scholar', { isDayScholar: true })} className={ghostBtn}>Mark day scholar</button>
+                <button disabled={busy} onClick={() => doFlag('Removed day scholar', { isDayScholar: false })} className={ghostBtn}>Remove day scholar</button>
+                <button disabled={busy} onClick={() => doFlag('Marked no tablet', { noTablet: true })} className={ghostBtn}>Mark no tablet</button>
+                <button disabled={busy} onClick={() => doFlag('Removed no tablet', { noTablet: false })} className={ghostBtn}>Remove no tablet</button>
               </>
             )}
           </div>
@@ -353,7 +312,6 @@ export default function TabTracker() {
               <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">{report.title}</p>
               <button onClick={() => setReport(null)} className="text-xs text-amber-700 dark:text-amber-400 px-2 py-1" aria-label="Dismiss">Dismiss</button>
             </div>
-            {report.extra && <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">{report.extra}</p>}
             {report.skipped.length > 0 && (
               <ul className="mt-2 space-y-0.5 max-h-48 overflow-y-auto">
                 {report.skipped.map((s, i) => (
@@ -412,7 +370,6 @@ export default function TabTracker() {
                       </div>
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                         <span className="font-mono">{r.regNumber}</span> · {r.batchName}
-                        {r.tablet && <> · <span className="font-mono font-semibold text-gray-700 dark:text-gray-200">{r.tablet.assetTag}</span></>}
                       </p>
                       {log && (
                         <p className={`text-xs mt-0.5 ${overdue ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'}`}>
@@ -437,7 +394,6 @@ export default function TabTracker() {
                       {showCollect && (
                         <button disabled={rowBusy === r.id} onClick={() => rowAction(r, 'collect')} className={`${primaryBtn} min-w-[92px] ${overdue ? '!bg-red-600 hover:!bg-red-700' : ''}`}>Collect</button>
                       )}
-                      {!readOnly && r.category === 'NO_TAB' && <AssignInline row={r} onDone={() => load(true)} />}
                     </div>
                   </div>
                 </li>

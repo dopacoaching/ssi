@@ -1,9 +1,9 @@
 const mongoose = require('mongoose');
-const { Student, Batch, Campus, Tablet, TabLog, containsInsensitive } = require('../models/schemas');
+const { Student, Batch, Campus, TabLog } = require('../models/schemas');
 const { sweep, resolveStudent } = require('../services/tabAlertService');
 const { DEFAULT_CUTOFF, isValidDate, todayIST, isOverdue } = require('../services/tabService');
 const { logAudit } = require('../utils/audit');
-const { ok, created, badRequest, forbidden, notFound } = require('../views/response');
+const { ok, badRequest, forbidden, notFound } = require('../views/response');
 
 // A tablet that already triggered an overdue alert is back: update that alert.
 // Best effort — a failure here must not undo the collection itself.
@@ -16,17 +16,35 @@ async function resolveAlerts(logs) {
 }
 
 const MAX_IDS = 500;
-const MAX_TEXT = 100;
-const ASSET_TAG_RE = /^[A-Z0-9\-_/ ]+$/;
-const NOT_IN_SCOPE = 'Not in your batches';
+const NOT_IN_SCOPE = 'Not in your campus';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const isAdmin = (req) => req.user.role === 'ADMIN';
-const teacherBatches = (req) => new Set((req.user.batchIds || []).map(String));
-const canSeeBatch = (req, batchId) => isAdmin(req) || teacherBatches(req).has(String(batchId));
+
+// Teacher scope (Revision 2b): every batch on the campus of any of their assigned batches, plus their own
+// campus-less batches. Computed once per request (req.tabScope = Set of batch ids; null = admin, everything).
+async function loadScope(req) {
+  if (req.tabScope !== undefined) return req.tabScope;
+  if (isAdmin(req)) { req.tabScope = null; return null; }
+  const own = (req.user.batchIds || []).map(String).filter((i) => mongoose.isValidObjectId(i));
+  // Only active batches count, both for the teacher's own batches and for the campus expansion.
+  const scope = new Set();
+  if (own.length) {
+    const ownRows = await Batch.find({ _id: { $in: own }, isActive: true }).select('campusId').lean();
+    for (const b of ownRows) scope.add(String(b._id));
+    const campusIds = [...new Set(ownRows.map((b) => b.campusId).filter(Boolean).map(String))];
+    if (campusIds.length) {
+      const rows = await Batch.find({ campusId: { $in: campusIds }, isActive: true }).select('_id').lean();
+      for (const b of rows) scope.add(String(b._id));
+    }
+  }
+  req.tabScope = scope;
+  return scope;
+}
+const canSeeBatch = (req, batchId) => req.tabScope === null || req.tabScope.has(String(batchId));
 const str = (v) => (v == null ? null : String(v));
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 
@@ -41,15 +59,6 @@ function parseIds(raw, label = 'studentIds') {
     if (!seen.has(v)) { seen.add(v); ids.push(v); }
   }
   return { ids };
-}
-
-// Optional text field: returns { value } | { error }. Undefined -> { value: undefined }.
-function textField(body, key, label) {
-  if (body[key] === undefined) return { value: undefined };
-  if (body[key] !== null && typeof body[key] !== 'string') return { error: `${label} must be text` };
-  const v = (body[key] || '').trim();
-  if (v.length > MAX_TEXT) return { error: `${label} must be ${MAX_TEXT} characters or fewer` };
-  return { value: v };
 }
 
 // Map<campusId, cutoffTime>
@@ -82,7 +91,7 @@ function auditList(tags) {
 
 // Students + their batches for a request: Map<id, student>, Map<batchId, batch>.
 async function loadStudents(ids) {
-  const students = await Student.find({ _id: { $in: ids } }).select('fullName regNumber batchId isActive isDayScholar').lean();
+  const students = await Student.find({ _id: { $in: ids } }).select('fullName regNumber batchId isActive isDayScholar noTablet').lean();
   const batchIds = [...new Set(students.map((s) => String(s.batchId)))];
   const batches = await Batch.find({ _id: { $in: batchIds } }).select('name campusId isActive').lean();
   return {
@@ -91,25 +100,12 @@ async function loadStudents(ids) {
   };
 }
 
-// Returns an error string if `studentId` can't hold a tablet, else null.
-async function checkAssignable(req, studentId, excludeTabletId = null) {
-  if (typeof studentId !== 'string' || !mongoose.isValidObjectId(studentId)) return 'Invalid student';
-  const s = await Student.findById(studentId).select('fullName batchId isActive isDayScholar').lean();
-  if (!s || !s.isActive) return 'Student not found';
-  if (!canSeeBatch(req, s.batchId)) return NOT_IN_SCOPE;
-  if (s.isDayScholar) return 'Student is a day scholar';
-  const filter = { studentId: s._id };
-  if (excludeTabletId) filter._id = { $ne: excludeTabletId };
-  const existing = await Tablet.findOne(filter).select('assetTag').lean();
-  if (existing) return `Student already has tablet ${existing.assetTag}`;
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // GET /overview
 // ---------------------------------------------------------------------------
 
 async function overview(req, res) {
+  await loadScope(req);
   await sweep();
   const now = new Date();
   const today = todayIST(now);
@@ -123,7 +119,7 @@ async function overview(req, res) {
   if (batchId && !canSeeBatch(req, batchId)) return forbidden(res, NOT_IN_SCOPE);
 
   const batchFilter = { isActive: true };
-  if (!isAdmin(req)) batchFilter._id = { $in: [...teacherBatches(req)].filter((i) => mongoose.isValidObjectId(i)) };
+  if (!isAdmin(req)) batchFilter._id = { $in: [...req.tabScope] };
   const allBatches = await Batch.find(batchFilter).select('name campusId').sort({ name: 1 }).lean();
 
   const campusRows = await Campus.find({ _id: { $in: allBatches.map((b) => b.campusId).filter(Boolean) }, isActive: true })
@@ -144,17 +140,13 @@ async function overview(req, res) {
 
   const students = batches.length
     ? await Student.find({ batchId: { $in: batches.map((b) => b._id) }, isActive: true })
-        .select('fullName regNumber photo batchId isDayScholar').lean()
+        .select('fullName regNumber photo batchId isDayScholar noTablet').lean()
     : [];
   const studentIds = students.map((s) => s._id);
-  const [tablets, logs] = studentIds.length
-    ? await Promise.all([
-        Tablet.find({ studentId: { $in: studentIds }, isActive: true }).select('assetTag serialNumber model studentId').lean(),
-        TabLog.find({ studentId: { $in: studentIds }, $or: [{ date }, { status: 'ISSUED' }] }).lean(),
-      ])
-    : [[], []];
+  const logs = studentIds.length
+    ? await TabLog.find({ studentId: { $in: studentIds }, $or: [{ date }, { status: 'ISSUED' }] }).lean()
+    : [];
   const logCutoffs = await cutoffMap(logs.map((l) => l.campusId));
-  const tabletByStudent = new Map(tablets.map((t) => [String(t.studentId), t]));
   const dayLogByStudent = new Map();
   const openLogByStudent = new Map();
   for (const l of logs) {
@@ -170,7 +162,6 @@ async function overview(req, res) {
   const rows = students.map((s) => {
     const k = String(s._id);
     const batch = batchById.get(String(s.batchId));
-    const tablet = tabletByStudent.get(k) || null;
     const dayLog = dayLogByStudent.get(k) || null;
     const openLog = openLogByStudent.get(k) || null;
     const dayView = dayLog ? logView(dayLog, logCutoffs, now) : null;
@@ -180,13 +171,13 @@ async function overview(req, res) {
     if (openLog) category = 'ISSUED';
     else if (dayLog && dayLog.status === 'COLLECTED') category = 'COLLECTED';
     else if (s.isDayScholar) category = 'DAY_SCHOLAR';
-    else if (!tablet) category = 'NO_TAB';
+    else if (s.noTablet) category = 'NO_TAB';
     else category = 'NOT_ISSUED';
 
     // Day-scholar / no-tab counts follow the row category, so they match the filter pill.
     if (category === 'DAY_SCHOLAR') counts.dayScholars++;
     else if (category === 'NO_TAB') counts.noTab++;
-    if (!s.isDayScholar && tablet) counts.eligible++;
+    if (!s.isDayScholar && !s.noTablet) counts.eligible++;
     if (dayLog) { counts.issued++; if (dayLog.status === 'COLLECTED') counts.collected++; }
     if (openView) { counts.pending++; if (openView.overdue) counts.overdue++; }
 
@@ -195,7 +186,7 @@ async function overview(req, res) {
       batchId: String(s.batchId), batchName: batch ? batch.name : '', campusId: batch ? str(batch.campusId) : null,
       cutoffTime: (batch && batch.campusId && cutoffs.get(String(batch.campusId))) || DEFAULT_CUTOFF,
       isDayScholar: !!s.isDayScholar,
-      tablet: tablet ? { id: String(tablet._id), assetTag: tablet.assetTag, serialNumber: tablet.serialNumber || '', model: tablet.model || '' } : null,
+      noTablet: !!s.noTablet,
       dayLog: dayView, openLog: openView, category,
     };
   });
@@ -209,17 +200,14 @@ async function overview(req, res) {
 // ---------------------------------------------------------------------------
 
 async function issue(req, res) {
+  await loadScope(req);
   const parsed = parseIds((req.body || {}).studentIds);
   if (parsed.error) return badRequest(res, parsed.error);
   const now = new Date();
   const today = todayIST(now);
 
   const { byId, batchById } = await loadStudents(parsed.ids);
-  const [tablets, logs] = await Promise.all([
-    Tablet.find({ studentId: { $in: parsed.ids }, isActive: true }).select('assetTag studentId').lean(),
-    TabLog.find({ studentId: { $in: parsed.ids }, $or: [{ date: today }, { status: 'ISSUED' }] }).select('studentId date status').lean(),
-  ]);
-  const tabletByStudent = new Map(tablets.map((t) => [String(t.studentId), t]));
+  const logs = await TabLog.find({ studentId: { $in: parsed.ids }, $or: [{ date: today }, { status: 'ISSUED' }] }).select('studentId date status').lean();
   const logsByStudent = new Map();
   for (const l of logs) {
     const k = String(l.studentId);
@@ -236,20 +224,19 @@ async function issue(req, res) {
     const skip = (reason) => skipped.push({ studentId: id, fullName: s.fullName, reason });
     if (!canSeeBatch(req, s.batchId)) { skip(NOT_IN_SCOPE); continue; }
     if (s.isDayScholar) { skip('Day scholar'); continue; }
-    const tablet = tabletByStudent.get(id);
-    if (!tablet) { skip('No tablet assigned'); continue; }
+    if (s.noTablet) { skip('Marked as no tablet'); continue; }
     const mine = logsByStudent.get(id) || [];
     if (mine.some((l) => l.status === 'ISSUED' && l.date !== today)) { skip('Previous tablet not collected yet'); continue; }
     if (mine.some((l) => l.date === today)) { skip('Already issued today'); continue; }
-    toCreate.push({ s, batch, tablet });
+    toCreate.push({ s, batch });
   }
 
   const by = actor(req);
   const cutoffs = await cutoffMap(toCreate.map((x) => x.batch.campusId));
-  const results = await Promise.all(toCreate.map(async ({ s, batch, tablet }) => {
+  const results = await Promise.all(toCreate.map(async ({ s, batch }) => {
     try {
       const doc = await TabLog.create({
-        studentId: s._id, tabletId: tablet._id, assetTag: tablet.assetTag, batchId: s.batchId,
+        studentId: s._id, batchId: s.batchId,
         campusId: batch.campusId || null, date: today, status: 'ISSUED', issuedAt: now, issuedBy: by,
       });
       return { log: doc.toObject() };
@@ -265,7 +252,7 @@ async function issue(req, res) {
   }
 
   if (issued.length) {
-    await logAudit(req, 'TAB_ISSUE', 'TabLog', '', `Issued ${issued.length} tablet${issued.length === 1 ? '' : 's'}: ${auditList(issued.map((l) => l.assetTag))}`);
+    await logAudit(req, 'TAB_ISSUE', 'TabLog', '', `Issued ${issued.length} tablet${issued.length === 1 ? '' : 's'}: ${auditList(issued.map((l) => (byId.get(l.studentId) || {}).fullName || l.studentId))}`);
   }
   return ok(res, { issued, skipped });
 }
@@ -275,6 +262,7 @@ async function issue(req, res) {
 // ---------------------------------------------------------------------------
 
 async function collect(req, res) {
+  await loadScope(req);
   const parsed = parseIds((req.body || {}).studentIds);
   if (parsed.error) return badRequest(res, parsed.error);
   const now = new Date();
@@ -318,7 +306,7 @@ async function collect(req, res) {
   await resolveAlerts(results.filter((r) => r.log).map((r) => r.log));
 
   if (collected.length) {
-    await logAudit(req, 'TAB_COLLECT', 'TabLog', '', `Collected ${collected.length} tablet${collected.length === 1 ? '' : 's'}: ${auditList(collected.map((l) => l.assetTag))}`);
+    await logAudit(req, 'TAB_COLLECT', 'TabLog', '', `Collected ${collected.length} tablet${collected.length === 1 ? '' : 's'}: ${auditList(collected.map((l) => (byId.get(l.studentId) || {}).fullName || l.studentId))}`);
   }
   return ok(res, { collected, skipped });
 }
@@ -328,6 +316,7 @@ async function collect(req, res) {
 // ---------------------------------------------------------------------------
 
 async function undo(req, res) {
+  await loadScope(req);
   if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Log not found');
   const action = (req.body || {}).action;
   if (action !== 'issue' && action !== 'collect') return badRequest(res, "action must be 'issue' or 'collect'");
@@ -348,7 +337,7 @@ async function undo(req, res) {
     const r = await TabLog.deleteOne({ _id: log._id, status: 'ISSUED', date: today });
     if (r.deletedCount === 0) return badRequest(res, msg);
     await resolveAlerts([log]);
-    await logAudit(req, 'TAB_UNDO_ISSUE', 'TabLog', String(log._id), `Undid issue of tablet ${log.assetTag} to ${who} (${log.date})`);
+    await logAudit(req, 'TAB_UNDO_ISSUE', 'TabLog', String(log._id), `Undid issue of tablet to ${who} (${log.date})`);
     return ok(res, { deleted: true });
   }
 
@@ -364,24 +353,31 @@ async function undo(req, res) {
     { new: true },
   ).lean();
   if (!updated) return badRequest(res, msg);
-  await logAudit(req, 'TAB_UNDO_COLLECT', 'TabLog', String(log._id), `Undid collection of tablet ${log.assetTag} from ${who} (${log.date})`);
+  await logAudit(req, 'TAB_UNDO_COLLECT', 'TabLog', String(log._id), `Undid collection of tablet from ${who} (${log.date})`);
   const cutoffs = await cutoffMap([updated.campusId]);
   return ok(res, logView(updated, cutoffs, now));
 }
 
 // ---------------------------------------------------------------------------
-// PATCH /students/day-scholar
+// PATCH /students/flags
 // ---------------------------------------------------------------------------
 
-async function setDayScholar(req, res) {
+async function setFlags(req, res) {
+  await loadScope(req);
   const body = req.body || {};
   const parsed = parseIds(body.studentIds);
   if (parsed.error) return badRequest(res, parsed.error);
-  if (typeof body.isDayScholar !== 'boolean') return badRequest(res, 'isDayScholar must be a boolean');
-  const value = body.isDayScholar;
+  const set = {};
+  for (const key of ['isDayScholar', 'noTablet']) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== 'boolean') return badRequest(res, `${key} must be a boolean`);
+    set[key] = body[key];
+  }
+  if (Object.keys(set).length === 0) return badRequest(res, 'Provide isDayScholar and/or noTablet');
+  const settingTrue = Object.values(set).some(Boolean);
 
   const { byId } = await loadStudents(parsed.ids);
-  const open = value
+  const open = settingTrue
     ? await TabLog.find({ studentId: { $in: parsed.ids }, status: 'ISSUED' }).select('studentId').lean()
     : [];
   const hasOpen = new Set(open.map((l) => String(l.studentId)));
@@ -392,25 +388,17 @@ async function setDayScholar(req, res) {
     const s = byId.get(id);
     if (!s || !s.isActive) { skipped.push({ studentId: id, reason: 'Student not found' }); continue; }
     if (!canSeeBatch(req, s.batchId)) { skipped.push({ studentId: id, fullName: s.fullName, reason: NOT_IN_SCOPE }); continue; }
-    if (value && hasOpen.has(id)) { skipped.push({ studentId: id, fullName: s.fullName, reason: 'Collect their tablet first' }); continue; }
+    if (settingTrue && hasOpen.has(id)) { skipped.push({ studentId: id, fullName: s.fullName, reason: 'Collect their tablet first' }); continue; }
     eligible.push(id);
   }
 
-  let unassignedTablets = [];
   if (eligible.length) {
-    if (value) {
-      const held = await Tablet.find({ studentId: { $in: eligible } }).select('assetTag').lean();
-      if (held.length) {
-        await Tablet.updateMany({ _id: { $in: held.map((t) => t._id) } }, { $set: { studentId: null } });
-        unassignedTablets = held.map((t) => t.assetTag);
-      }
-    }
-    await Student.updateMany({ _id: { $in: eligible } }, { $set: { isDayScholar: value } });
-    await logAudit(req, 'TAB_DAY_SCHOLAR', 'Student', '',
-      `${value ? 'Marked' : 'Unmarked'} ${eligible.length} student${eligible.length === 1 ? '' : 's'} as day scholar: ${auditList(eligible.map((id) => byId.get(id).fullName))}`
-      + (unassignedTablets.length ? `; unassigned tablets ${auditList(unassignedTablets)}` : ''));
+    await Student.updateMany({ _id: { $in: eligible } }, { $set: set });
+    const what = Object.entries(set).map(([k, v]) => `${k === 'isDayScholar' ? 'day scholar' : 'no tablet'}=${v}`).join(', ');
+    await logAudit(req, 'TAB_FLAGS', 'Student', '',
+      `Set ${what} for ${eligible.length} student${eligible.length === 1 ? '' : 's'}: ${auditList(eligible.map((id) => byId.get(id).fullName))}`);
   }
-  return ok(res, { updated: eligible, unassignedTablets, skipped });
+  return ok(res, { updated: eligible, skipped });
 }
 
 // ---------------------------------------------------------------------------
@@ -418,185 +406,24 @@ async function setDayScholar(req, res) {
 // ---------------------------------------------------------------------------
 
 async function studentTab(req, res) {
+  await loadScope(req);
   if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Student not found');
-  const s = await Student.findById(req.params.id).select('batchId isDayScholar').lean();
+  const s = await Student.findById(req.params.id).select('batchId isDayScholar noTablet').lean();
   if (!s) return notFound(res, 'Student not found');
   if (!canSeeBatch(req, s.batchId)) return forbidden(res, NOT_IN_SCOPE);
 
   const batch = await Batch.findById(s.batchId).select('campusId').lean();
-  const [tablet, logs, cutoffs] = await Promise.all([
-    Tablet.findOne({ studentId: s._id, isActive: true }).select('assetTag serialNumber model').lean(),
+  const [logs, cutoffs] = await Promise.all([
     TabLog.find({ studentId: s._id }).sort({ date: -1, issuedAt: -1 }).limit(30).lean(),
     cutoffMap([batch && batch.campusId]),
   ]);
   const now = new Date();
   return ok(res, {
     isDayScholar: !!s.isDayScholar,
-    tablet: tablet ? { id: String(tablet._id), assetTag: tablet.assetTag, serialNumber: tablet.serialNumber || '', model: tablet.model || '' } : null,
+    noTablet: !!s.noTablet,
     logs: logs.map((l) => logView(l, cutoffs, now)),
     cutoffTime: (batch && batch.campusId && cutoffs.get(String(batch.campusId))) || DEFAULT_CUTOFF,
   });
 }
 
-// ---------------------------------------------------------------------------
-// Tablets register
-// ---------------------------------------------------------------------------
-
-async function tabletViews(tablets) {
-  const studentIds = tablets.map((t) => t.studentId).filter(Boolean);
-  const students = studentIds.length
-    ? await Student.find({ _id: { $in: studentIds } }).select('fullName regNumber batchId').lean()
-    : [];
-  const batches = await Batch.find({ _id: { $in: [...new Set(students.map((s) => String(s.batchId)))] } }).select('name').lean();
-  const batchName = new Map(batches.map((b) => [String(b._id), b.name]));
-  const studentById = new Map(students.map((s) => [String(s._id), s]));
-  const openTablets = tablets.length
-    ? new Set((await TabLog.distinct('tabletId', { tabletId: { $in: tablets.map((t) => t._id) }, status: 'ISSUED' })).map(String))
-    : new Set();
-  return tablets.map((t) => {
-    const s = t.studentId ? studentById.get(String(t.studentId)) : null;
-    return {
-      id: String(t._id), assetTag: t.assetTag, serialNumber: t.serialNumber || '', model: t.model || '', notes: t.notes || '',
-      isActive: !!t.isActive,
-      student: s ? { id: String(s._id), fullName: s.fullName, regNumber: s.regNumber, batchId: String(s.batchId), batchName: batchName.get(String(s.batchId)) || '' } : null,
-      openLog: openTablets.has(String(t._id)),
-    };
-  });
-}
-
-async function listTablets(req, res) {
-  const { q, batchId } = req.query;
-  const status = ['assigned', 'unassigned', 'inactive', 'all'].includes(req.query.status) ? req.query.status : 'all';
-  if (batchId) {
-    if (!mongoose.isValidObjectId(batchId)) return badRequest(res, 'Invalid batch');
-    if (!canSeeBatch(req, batchId)) return forbidden(res, NOT_IN_SCOPE);
-  }
-
-  const filter = {};
-  if (status === 'assigned') Object.assign(filter, { isActive: true, studentId: { $ne: null } });
-  else if (status === 'unassigned') Object.assign(filter, { isActive: true, studentId: null });
-  else if (status === 'inactive') filter.isActive = false;
-
-  if (typeof q === 'string' && q.trim()) {
-    const rx = containsInsensitive(q.trim().slice(0, 100));
-    const matched = await Student.find({ $or: [{ fullName: rx }, { regNumber: rx }] }).select('_id').limit(500).lean();
-    filter.$or = [{ assetTag: rx }, { serialNumber: rx }, { model: rx }, { studentId: { $in: matched.map((s) => s._id) } }];
-  }
-
-  const tablets = await Tablet.find(filter).sort({ assetTag: 1 }).limit(5000).lean();
-  let views = await tabletViews(tablets);
-  if (!isAdmin(req)) views = views.filter((v) => !v.student || canSeeBatch(req, v.student.batchId));
-  if (batchId) views = views.filter((v) => v.student && v.student.batchId === batchId);
-  return ok(res, views);
-}
-
-async function createTablet(req, res) {
-  const body = req.body || {};
-  if (typeof body.assetTag !== 'string') return badRequest(res, 'Asset tag is required');
-  const assetTag = body.assetTag.trim().toUpperCase();
-  if (!assetTag || assetTag.length > 40) return badRequest(res, 'Asset tag must be 1-40 characters');
-  if (!ASSET_TAG_RE.test(assetTag)) return badRequest(res, 'Asset tag may only contain letters, digits, space, - _ /');
-
-  const fields = {};
-  for (const [key, label] of [['serialNumber', 'Serial number'], ['model', 'Model'], ['notes', 'Notes']]) {
-    const r = textField(body, key, label);
-    if (r.error) return badRequest(res, r.error);
-    if (r.value !== undefined) fields[key] = r.value;
-  }
-
-  let student = null;
-  if (body.studentId !== undefined && body.studentId !== null && body.studentId !== '') {
-    const err = await checkAssignable(req, body.studentId);
-    if (err) return err === NOT_IN_SCOPE ? forbidden(res, err) : badRequest(res, err);
-    student = await Student.findById(body.studentId).select('fullName').lean();
-  }
-  if (await Tablet.exists({ assetTag })) return badRequest(res, 'Asset tag already exists');
-
-  let doc;
-  try {
-    doc = await Tablet.create({ assetTag, ...fields, studentId: student ? student._id : null });
-  } catch (err) {
-    if (err && err.code === 11000) {
-      return badRequest(res, err.keyPattern && err.keyPattern.studentId ? 'Student already has a tablet' : 'Asset tag already exists');
-    }
-    throw err;
-  }
-  await logAudit(req, 'TAB_TABLET_CREATE', 'Tablet', String(doc._id), `Added tablet ${assetTag}${student ? ` assigned to ${student.fullName}` : ''}`);
-  const [view] = await tabletViews([doc.toObject()]);
-  return created(res, view);
-}
-
-async function updateTablet(req, res) {
-  if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Tablet not found');
-  const tablet = await Tablet.findById(req.params.id).lean();
-  if (!tablet) return notFound(res, 'Tablet not found');
-  const body = req.body || {};
-
-  const set = {};
-  for (const [key, label] of [['serialNumber', 'Serial number'], ['model', 'Model'], ['notes', 'Notes']]) {
-    const r = textField(body, key, label);
-    if (r.error) return badRequest(res, r.error);
-    if (r.value !== undefined) set[key] = r.value;
-  }
-  if (body.isActive !== undefined) {
-    if (typeof body.isActive !== 'boolean') return badRequest(res, 'isActive must be a boolean');
-    set.isActive = body.isActive;
-  }
-  const hasStudentField = body.studentId !== undefined;
-  let newStudentId = null;
-  if (hasStudentField && body.studentId !== null && body.studentId !== '') newStudentId = body.studentId;
-  if (Object.keys(set).length === 0 && !hasStudentField) return badRequest(res, 'No fields to update');
-
-  // Scope: a teacher may edit a tablet only if it is unassigned or held by a student in one of
-  // their batches. Deactivating / reactivating a tablet is admin-only.
-  if (!isAdmin(req)) {
-    if (set.isActive !== undefined && set.isActive !== tablet.isActive) {
-      return forbidden(res, 'Only an admin can deactivate or reactivate a tablet');
-    }
-    if (tablet.studentId) {
-      const holder = await Student.findById(tablet.studentId).select('batchId').lean();
-      if (holder && !canSeeBatch(req, holder.batchId)) return forbidden(res, NOT_IN_SCOPE);
-    }
-  }
-
-  const nextActive = set.isActive !== undefined ? set.isActive : tablet.isActive;
-  if (newStudentId && !nextActive) return badRequest(res, 'A deactivated tablet cannot be assigned');
-
-  const currentHolder = tablet.studentId ? String(tablet.studentId) : null;
-  let nextHolder = hasStudentField ? newStudentId : currentHolder;
-  if (set.isActive === false) nextHolder = null;   // deactivating also unassigns
-  const holderChanges = nextHolder !== currentHolder;
-
-  if (holderChanges) {
-    if (await TabLog.exists({ tabletId: tablet._id, status: 'ISSUED' })) return badRequest(res, 'Tablet is out — collect it first');
-    if (nextHolder) {
-      const err = await checkAssignable(req, nextHolder, tablet._id);
-      if (err) return err === NOT_IN_SCOPE ? forbidden(res, err) : badRequest(res, err);
-    }
-    set.studentId = nextHolder;
-  }
-
-  let updated;
-  try {
-    updated = await Tablet.findByIdAndUpdate(tablet._id, { $set: set }, { new: true }).lean();
-  } catch (err) {
-    if (err && err.code === 11000) return badRequest(res, 'Student already has a tablet');
-    throw err;
-  }
-
-  const names = await Student.find({ _id: { $in: [currentHolder, nextHolder].filter(Boolean) } }).select('fullName').lean();
-  const nameOf = (id) => (names.find((n) => String(n._id) === id) || {}).fullName || id;
-  const changes = [];
-  if (holderChanges) {
-    changes.push(nextHolder
-      ? `assigned to ${nameOf(nextHolder)}${currentHolder ? ` (was ${nameOf(currentHolder)})` : ''}`
-      : `unassigned from ${nameOf(currentHolder)}`);
-  }
-  if (set.isActive !== undefined && set.isActive !== tablet.isActive) changes.push(set.isActive ? 'reactivated' : 'deactivated');
-  for (const k of ['serialNumber', 'model', 'notes']) if (set[k] !== undefined && set[k] !== (tablet[k] || '')) changes.push(`${k} updated`);
-  await logAudit(req, 'TAB_TABLET_UPDATE', 'Tablet', String(tablet._id), `Updated tablet ${tablet.assetTag}: ${changes.join(', ') || 'no changes'}`);
-  const [view] = await tabletViews([updated]);
-  return ok(res, view);
-}
-
-module.exports = { overview, issue, collect, undo, setDayScholar, studentTab, listTablets, createTablet, updateTablet };
+module.exports = { overview, issue, collect, undo, setFlags, studentTab };

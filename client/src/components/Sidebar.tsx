@@ -74,12 +74,6 @@ export default function Sidebar({ onClose }: Props) {
             </svg>
             Tab Tracker
           </NavLink>
-          <NavLink to="/tabs/devices" className={link} onClick={onClose}>
-            <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="22" x2="16" y2="22"/><line x1="12" y1="18" x2="12" y2="22"/>
-            </svg>
-            Tablets
-          </NavLink>
         </>
       )}
         </>

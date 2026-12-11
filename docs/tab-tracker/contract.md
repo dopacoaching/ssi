@@ -256,3 +256,54 @@ Pages / components (Tailwind, match existing look incl. dark mode; usable on a t
 
 `server/scripts/tab-indexes.js` — `syncIndexes()` for `Tablet`, `TabLog`, `Notification` only; refuses to run unless
 `DATABASE_URL` is explicitly set in the shell (dotenv would otherwise load the prod URL from server/.env).
+
+---
+
+## Revision 2 (2026-12-11): issue-only, no device register
+
+User decision: **no tablet is assigned to anyone and no device ID is recorded.** Staff just tap Issue / Collect.
+The Tablets register is removed. A manual **"No tablet"** flag replaces the derived "no tablet assigned" state.
+
+### Data model
+- `Student.noTablet: { type: Boolean, default: false }` (new). `isDayScholar` unchanged.
+- `TabLog.tabletId` → no longer required (`default: null`); `TabLog.assetTag` → `default: ''`. New logs set neither.
+  Old logs keep their values. Indexes unchanged.
+- The `Tablet` collection and schema stay (existing data is kept; nothing reads or writes it any more). No data is deleted.
+
+### Eligibility and categories
+- Eligible to issue = active student in an active batch, in scope, `!isDayScholar && !noTablet`, no open log, not already issued today.
+- Category precedence: `openLog` → `ISSUED`; `dayLog.status === 'COLLECTED'` → `COLLECTED`; `isDayScholar` → `DAY_SCHOLAR`;
+  `noTablet` → `NO_TAB`; else `NOT_ISSUED`.
+- `counts.eligible` = students with `!isDayScholar && !noTablet`; `counts.dayScholars` / `counts.noTab` = rows whose category is `DAY_SCHOLAR` / `NO_TAB`.
+- Issue skip reasons: 'Student not found', 'Not in your batches', 'Day scholar', 'Marked as no tablet', 'Previous tablet not collected yet', 'Already issued today'.
+
+### API changes
+- `TabStudentRow`: remove `tablet`; add `noTablet: boolean`.
+- `TabLogView`: `assetTag` remains in the type but is `''` for new logs (client must not rely on it).
+- `POST /api/tabs/issue`: no tablet lookup; log stores no tabletId/assetTag. Audit: `Issued N tablets: <student names…>` (truncate long lists).
+- `PATCH /api/tabs/students/day-scholar` is **replaced** by `PATCH /api/tabs/students/flags`
+  `{ studentIds: string[] (1..500), isDayScholar?: boolean, noTablet?: boolean }` (at least one flag).
+  Setting either flag to `true` is skipped for a student with an open log (`'Collect their tablet first'`).
+  Response `{ updated: string[], skipped: { studentId, fullName?, reason }[] }`. Audit `TAB_FLAGS`.
+- `GET /api/tabs/students/:id` → `{ isDayScholar, noTablet, logs: TabLogView[] (last 30), cutoffTime }` (no `tablet`).
+- **Removed:** `GET/POST /api/tabs/tablets`, `PATCH /api/tabs/tablets/:id`.
+- Notifications: `meta.students[].assetTag` is `''` for new alerts; body/title unchanged.
+
+### Client changes
+- Remove `pages/tabs/Tablets.tsx`, its route `/tabs/devices`, the sidebar "Tablets" link, the inline "Assign tablet",
+  the asset-tag column, and tablet functions/types in `useTabs.ts` (`fetchTablets`, `createTablet`, `updateTablet`, `TabletRow`…).
+- `useTabs.setFlags(studentIds, { isDayScholar?, noTablet? })` (chunked at 500 like the others) replaces `setDayScholar`.
+- Tracker bulk actions: Mark / remove Day scholar, Mark / remove No tablet. Rows show a "No tablet" badge.
+- `StudentTabletCard`: Day scholar + No tablet toggles and the log history; no assigned-tablet section.
+- `NotificationBell`: show the asset tag only when non-empty.
+
+### Revision 2b (2026-12-11): campus-wide scope for teachers in the Tab Tracker
+User decision: in the Tab Tracker (`/api/tabs/*` only), a TEACHER may see **and act on** (issue, collect, undo, flags,
+student tab card) every active student in an active batch on **their campus** — i.e. any batch whose `campusId` equals the
+`campusId` of one of the teacher's assigned batches (`req.user.batchIds`, read fresh from the DB by verifyToken).
+A teacher's own batches that have no campus (`campusId: null`) stay in scope individually. ADMIN unchanged (everything).
+- Compute the scope once per request (e.g. `tabScope(req)` → Set of batch ids), and use it everywhere tabController used
+  `canSeeBatch` / `teacherBatches`. Out-of-scope behaviour is unchanged (403 for single targets, `'Not in your campus'`
+  in bulk `skipped`).
+- `overview.scope.batches` therefore lists every batch on the teacher's campus(es), so the batch selector shows them all.
+- Everything outside `/api/tabs` (student pages, CE, tests, notifications recipients) keeps the existing batch scope.
