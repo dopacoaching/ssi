@@ -148,7 +148,6 @@ export default function NotificationBell() {
                           {students.map((s) => (
                             <li key={s.id} className="flex items-center justify-between gap-2 text-xs bg-gray-50 dark:bg-gray-700/50 rounded-lg px-2.5 py-1.5">
                               <span className="text-gray-700 dark:text-gray-200 truncate">{s.fullName} <span className="font-mono text-gray-400 dark:text-gray-500">{s.regNumber}</span></span>
-                              {s.assetTag && <span className="font-mono text-gray-500 dark:text-gray-400 flex-shrink-0">{s.assetTag}</span>}
                             </li>
                           ))}
                         </ul>
