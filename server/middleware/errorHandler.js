@@ -60,7 +60,12 @@ function classifyError(err) {
 }
 
 function errorHandler(err, req, res, next) {
-  console.error(err);
+  // Client mistakes (bad JSON, invalid ids, validation) are answered with a 4xx below and are
+  // not server faults; logging them as errors would bury real failures in the runtime-error view.
+  const status0 = err && (err.status || err.statusCode);
+  const clientError = err && (err.type === 'entity.parse.failed' || classifyError(err) || (status0 >= 400 && status0 < 500));
+  if (clientError) console.warn('[client-error]', status0 || '', err.message);
+  else console.error(err);
 
   // Malformed JSON body: don't echo the parser's message back.
   if (err.type === 'entity.parse.failed') {
