@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import EmptyState from '../../components/EmptyState';
 import ConfirmModal from '../../components/ConfirmModal';
+import TabReportModal from '../../components/TabReportModal';
 import {
   useTabs, TabOverview, TabStudentRow, TabSkipped, TabFlags,
 } from '../../hooks/useTabs';
@@ -68,6 +69,8 @@ export default function TabTracker() {
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [confirm, setConfirm] = useState<null | 'issueAll' | 'collectAll'>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const reqId = useRef(0);
 
   function setParam(key: string, value: string) {
@@ -123,6 +126,23 @@ export default function TabTracker() {
     const list = data?.scope.batches ?? [];
     return campusId ? list.filter((b) => b.campusId === campusId) : list;
   }, [data, campusId]);
+
+  const batchName = data?.scope.batches.find((b) => b.id === batchId)?.name;
+  const campusName = data?.scope.campuses.find((c) => c.id === campusId)?.name;
+  const reportScope = [fmtDay(date), campusName, batchName || 'All batches'].filter(Boolean).join(' · ');
+
+  async function downloadReport(verificationDate: string) {
+    setExporting(true);
+    try {
+      // Fetched again so the printed sheet shows the latest issues and returns.
+      const fresh = await fetchOverview({ batchId: batchId || undefined, campusId: campusId || undefined, date });
+      if (fresh.students.length === 0) { toast.error('No students in this selection'); return; }
+      const { exportTabMonitoringPDF } = await import('../../utils/tabReport');
+      await exportTabMonitoringPDF(fresh, { batchName, verificationDate });
+      setReportOpen(false);
+    } catch (e: any) { toast.error(e.response?.data?.message || 'Could not create the report'); }
+    finally { setExporting(false); }
+  }
 
   function showResult(title: string, done: number, skipped: TabSkipped[]) {
     if (done > 0) toast.success(`${title}: ${done}`);
@@ -212,6 +232,7 @@ export default function TabTracker() {
               {fmtDay(date)}{readOnly ? ' (view only)' : ''}{cutoffLabel ? ` · Return cutoff ${cutoffLabel}` : ''}
             </p>
           </div>
+          <button type="button" disabled={!data} onClick={() => setReportOpen(true)} className={ghostBtn}>Monitoring report</button>
         </div>
 
         <div className="flex flex-wrap gap-2 mb-4">
@@ -402,6 +423,13 @@ export default function TabTracker() {
           </ul>
         )}
 
+        <TabReportModal
+          open={reportOpen}
+          scopeLabel={reportScope}
+          loading={exporting}
+          onCancel={() => setReportOpen(false)}
+          onDownload={downloadReport}
+        />
         <ConfirmModal
           open={confirm === 'issueAll'}
           title="Issue all eligible"
