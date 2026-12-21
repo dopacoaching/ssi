@@ -307,3 +307,15 @@ A teacher's own batches that have no campus (`campusId: null`) stay in scope ind
   in bulk `skipped`).
 - `overview.scope.batches` therefore lists every batch on the teacher's campus(es), so the batch selector shows them all.
 - Everything outside `/api/tabs` (student pages, CE, tests, notifications recipients) keeps the existing batch scope.
+
+### Revision 3 (2026-12-21): no overdue, 11 PM entry lock
+User decisions:
+- **Overdue is removed entirely.** No overdue status, badge, card, report status or bell alerts. The lazy sweep
+  (`tabAlertService`) is deleted; nothing creates `TAB_UNRETURNED` notifications any more. A tablet that is out just
+  stays issued until collected. `Campus.tabCutoffTime` is no longer read or edited (the field stays in the schema).
+  `TabLog.alertedAt` / `alertClaim*` stay in old data but are unused. `TabLogView` loses `overdue` and `alertedAt`;
+  rows and `GET /students/:id` lose `cutoffTime`; `counts` loses `overdue`; `scope.campuses` loses `tabCutoffTime`.
+- **11 PM lock:** from 23:00 IST until midnight a TEACHER cannot issue, collect or undo (403 'Tablet entries are closed
+  after 11 PM…'). ADMIN is not locked. Day scholar / no tablet flags are not entries and stay editable.
+  `GET /overview` returns `entriesClosed` (true for a teacher during the lock).
+- Tablets that were overdue at the change were marked collected once in production (audited as a system cleanup).

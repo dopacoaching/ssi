@@ -1,11 +1,10 @@
-// Tab Tracker — pure date / overdue helpers (fixed IST +05:30, no DST).
+// Tab Tracker — pure date helpers (fixed IST +05:30, no DST).
 const { IST_OFFSET_MS, istDate } = require('./fineService');
 
-const DEFAULT_CUTOFF = '21:00';
-const CUTOFF_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const isValidCutoff = (v) => typeof v === 'string' && CUTOFF_RE.test(v);
+// Teachers may not issue or collect from this IST hour until midnight (user decision 2026-12-21).
+const ENTRY_CLOSE_HOUR = 23;
 
 // Strict YYYY-MM-DD that is also a real calendar day.
 const isValidDate = (v) => {
@@ -17,24 +16,8 @@ const isValidDate = (v) => {
 // 'YYYY-MM-DD' of `now` in IST.
 const todayIST = (now = new Date()) => istDate(now);
 
-// The instant (UTC Date) when `cutoffTime` (IST) occurs on IST day `date`.
-const cutoffInstant = (date, cutoffTime = DEFAULT_CUTOFF) => {
-  const time = isValidCutoff(cutoffTime) ? cutoffTime : DEFAULT_CUTOFF;
-  const [h, m] = time.split(':').map(Number);
-  const istMidnightUtc = new Date(`${date}T00:00:00Z`).getTime() - IST_OFFSET_MS;
-  return new Date(istMidnightUtc + (h * 60 + m) * 60 * 1000);
-};
+// True from 11:00 PM IST until midnight.
+const entriesClosed = (now = new Date()) =>
+  new Date(new Date(now).getTime() + IST_OFFSET_MS).getUTCHours() >= ENTRY_CLOSE_HOUR;
 
-const isOverdue = (log, cutoffTime = DEFAULT_CUTOFF, now = new Date()) =>
-  !!log && log.status === 'ISSUED' && new Date(now).getTime() >= cutoffInstant(log.date, cutoffTime).getTime();
-
-// Human-friendly "10 Dec 2026" from 'YYYY-MM-DD'.
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const formatDate = (date) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return `${d} ${MONTHS[m - 1]} ${y}`;
-};
-
-module.exports = {
-  DEFAULT_CUTOFF, isValidCutoff, isValidDate, todayIST, cutoffInstant, isOverdue, formatDate,
-};
+module.exports = { ENTRY_CLOSE_HOUR, isValidDate, todayIST, entriesClosed };

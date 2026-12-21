@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const { Notification, normalize } = require('../models/schemas');
-const { sweep } = require('../services/tabAlertService');
 const { ok, notFound } = require('../views/response');
 
 const view = (n) => {
@@ -14,7 +13,6 @@ const view = (n) => {
 const unreadOf = (userId) => Notification.countDocuments({ userId, readAt: null });
 
 async function list(req, res) {
-  await sweep();
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
   const [rows, unreadCount] = await Promise.all([
     Notification.find({ userId: req.user.id }).sort({ updatedAt: -1 }).limit(limit).lean(),
@@ -24,7 +22,6 @@ async function list(req, res) {
 }
 
 async function unreadCount(req, res) {
-  await sweep();
   return ok(res, { count: await unreadOf(req.user.id) });
 }
 

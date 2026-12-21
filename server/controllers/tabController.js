@@ -1,19 +1,8 @@
 const mongoose = require('mongoose');
 const { Student, Batch, Campus, TabLog } = require('../models/schemas');
-const { sweep, resolveStudent } = require('../services/tabAlertService');
-const { DEFAULT_CUTOFF, isValidDate, todayIST, isOverdue } = require('../services/tabService');
+const { isValidDate, todayIST, entriesClosed } = require('../services/tabService');
 const { logAudit } = require('../utils/audit');
 const { ok, badRequest, forbidden, notFound } = require('../views/response');
-
-// A tablet that already triggered an overdue alert is back: update that alert.
-// Best effort — a failure here must not undo the collection itself.
-async function resolveAlerts(logs) {
-  const alerted = logs.filter((l) => l && l.alertedAt);
-  if (alerted.length === 0) return;
-  await Promise.all(alerted.map((l) =>
-    resolveStudent({ batchId: String(l.batchId), date: l.date, studentId: String(l.studentId) })
-      .catch((e) => console.error('[tabs] resolve alert', e.message))));
-}
 
 const MAX_IDS = 500;
 const NOT_IN_SCOPE = 'Not in your campus';
@@ -23,6 +12,14 @@ const NOT_IN_SCOPE = 'Not in your campus';
 // ---------------------------------------------------------------------------
 
 const isAdmin = (req) => req.user.role === 'ADMIN';
+
+// Teachers can't issue, collect or undo from 11 PM IST until midnight; admins can, to fix mistakes.
+const CLOSED_MSG = 'Tablet entries are closed after 11 PM. Ask an admin to make this change.';
+function refuseIfClosed(req, res, now) {
+  if (isAdmin(req) || !entriesClosed(now)) return false;
+  forbidden(res, CLOSED_MSG);
+  return true;
+}
 
 // Teacher scope (Revision 2b): every batch on the campus of any of their assigned batches, plus their own
 // campus-less batches. Computed once per request (req.tabScope = Set of batch ids; null = admin, everything).
@@ -61,24 +58,13 @@ function parseIds(raw, label = 'studentIds') {
   return { ids };
 }
 
-// Map<campusId, cutoffTime>
-async function cutoffMap(campusIds) {
-  const unique = [...new Set(campusIds.filter(Boolean).map(String))];
-  if (!unique.length) return new Map();
-  const rows = await Campus.find({ _id: { $in: unique } }).select('tabCutoffTime').lean();
-  return new Map(rows.map((c) => [String(c._id), c.tabCutoffTime || DEFAULT_CUTOFF]));
-}
-
-function logView(log, cutoffs, now) {
-  const cutoff = (log.campusId && cutoffs.get(String(log.campusId))) || DEFAULT_CUTOFF;
+function logView(log) {
   return {
     id: String(log._id), studentId: String(log.studentId), date: log.date, status: log.status, assetTag: log.assetTag || '',
     issuedAt: iso(log.issuedAt),
     issuedBy: log.issuedBy ? { id: log.issuedBy.id, name: log.issuedBy.name } : { id: '', name: '' },
     collectedAt: iso(log.collectedAt),
-    collectedBy: log.collectedBy && log.collectedBy.id ? { id: log.collectedBy.id, name: log.collectedBy.name } : null,
-    overdue: isOverdue(log, cutoff, now),
-    alertedAt: iso(log.alertedAt),
+    collectedBy: log.collectedBy && log.collectedBy.name ? { id: log.collectedBy.id || '', name: log.collectedBy.name } : null,
   };
 }
 
@@ -106,7 +92,6 @@ async function loadStudents(ids) {
 
 async function overview(req, res) {
   await loadScope(req);
-  await sweep();
   const now = new Date();
   const today = todayIST(now);
   const date = req.query.date === undefined || req.query.date === '' ? today : req.query.date;
@@ -123,11 +108,10 @@ async function overview(req, res) {
   const allBatches = await Batch.find(batchFilter).select('name campusId').sort({ name: 1 }).lean();
 
   const campusRows = await Campus.find({ _id: { $in: allBatches.map((b) => b.campusId).filter(Boolean) }, isActive: true })
-    .select('name code tabCutoffTime').sort({ name: 1 }).lean();
-  const cutoffs = new Map(campusRows.map((c) => [String(c._id), c.tabCutoffTime || DEFAULT_CUTOFF]));
+    .select('name code').sort({ name: 1 }).lean();
   const scope = {
     batches: allBatches.map((b) => ({ id: String(b._id), name: b.name, campusId: str(b.campusId) })),
-    campuses: campusRows.map((c) => ({ id: String(c._id), name: c.name, code: c.code, tabCutoffTime: c.tabCutoffTime || DEFAULT_CUTOFF })),
+    campuses: campusRows.map((c) => ({ id: String(c._id), name: c.name, code: c.code })),
   };
 
   let batches = allBatches;
@@ -146,7 +130,6 @@ async function overview(req, res) {
   const logs = studentIds.length
     ? await TabLog.find({ studentId: { $in: studentIds }, $or: [{ date }, { status: 'ISSUED' }] }).lean()
     : [];
-  const logCutoffs = await cutoffMap(logs.map((l) => l.campusId));
   const dayLogByStudent = new Map();
   const openLogByStudent = new Map();
   for (const l of logs) {
@@ -158,14 +141,14 @@ async function overview(req, res) {
     }
   }
 
-  const counts = { total: students.length, eligible: 0, issued: 0, collected: 0, pending: 0, overdue: 0, dayScholars: 0, noTab: 0 };
+  const counts = { total: students.length, eligible: 0, issued: 0, collected: 0, pending: 0, dayScholars: 0, noTab: 0 };
   const rows = students.map((s) => {
     const k = String(s._id);
     const batch = batchById.get(String(s.batchId));
     const dayLog = dayLogByStudent.get(k) || null;
     const openLog = openLogByStudent.get(k) || null;
-    const dayView = dayLog ? logView(dayLog, logCutoffs, now) : null;
-    const openView = openLog ? (openLog === dayLog ? dayView : logView(openLog, logCutoffs, now)) : null;
+    const dayView = dayLog ? logView(dayLog) : null;
+    const openView = openLog ? (openLog === dayLog ? dayView : logView(openLog)) : null;
 
     let category;
     if (openLog) category = 'ISSUED';
@@ -179,12 +162,11 @@ async function overview(req, res) {
     else if (category === 'NO_TAB') counts.noTab++;
     if (!s.isDayScholar && !s.noTablet) counts.eligible++;
     if (dayLog) { counts.issued++; if (dayLog.status === 'COLLECTED') counts.collected++; }
-    if (openView) { counts.pending++; if (openView.overdue) counts.overdue++; }
+    if (openView) counts.pending++;
 
     return {
       id: k, fullName: s.fullName, regNumber: s.regNumber, photo: s.photo || null,
       batchId: String(s.batchId), batchName: batch ? batch.name : '', campusId: batch ? str(batch.campusId) : null,
-      cutoffTime: (batch && batch.campusId && cutoffs.get(String(batch.campusId))) || DEFAULT_CUTOFF,
       isDayScholar: !!s.isDayScholar,
       noTablet: !!s.noTablet,
       dayLog: dayView, openLog: openView, category,
@@ -192,7 +174,7 @@ async function overview(req, res) {
   });
   rows.sort((a, b) => a.batchName.localeCompare(b.batchName) || a.regNumber.localeCompare(b.regNumber, undefined, { numeric: true }));
 
-  return ok(res, { date, today, scope, counts, students: rows });
+  return ok(res, { date, today, entriesClosed: !isAdmin(req) && entriesClosed(now), scope, counts, students: rows });
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +186,7 @@ async function issue(req, res) {
   const parsed = parseIds((req.body || {}).studentIds);
   if (parsed.error) return badRequest(res, parsed.error);
   const now = new Date();
+  if (refuseIfClosed(req, res, now)) return;
   const today = todayIST(now);
 
   const { byId, batchById } = await loadStudents(parsed.ids);
@@ -232,7 +215,6 @@ async function issue(req, res) {
   }
 
   const by = actor(req);
-  const cutoffs = await cutoffMap(toCreate.map((x) => x.batch.campusId));
   const results = await Promise.all(toCreate.map(async ({ s, batch }) => {
     try {
       const doc = await TabLog.create({
@@ -247,7 +229,7 @@ async function issue(req, res) {
   }));
   const issued = [];
   for (const r of results) {
-    if (r.log) issued.push(logView(r.log, cutoffs, now));
+    if (r.log) issued.push(logView(r.log));
     else skipped.push(r.skip);
   }
 
@@ -266,6 +248,7 @@ async function collect(req, res) {
   const parsed = parseIds((req.body || {}).studentIds);
   if (parsed.error) return badRequest(res, parsed.error);
   const now = new Date();
+  if (refuseIfClosed(req, res, now)) return;
 
   const { byId } = await loadStudents(parsed.ids);
   const open = await TabLog.find({ studentId: { $in: parsed.ids }, status: 'ISSUED' }).lean();
@@ -296,14 +279,11 @@ async function collect(req, res) {
     ).lean();
     return updated ? { log: updated } : { skip: { studentId: String(s._id), fullName: s.fullName, reason: 'No tablet out' } };
   }));
-  const cutoffs = await cutoffMap(results.filter((r) => r.log).map((r) => r.log.campusId));
   const collected = [];
   for (const r of results) {
-    if (r.log) collected.push(logView(r.log, cutoffs, now));
+    if (r.log) collected.push(logView(r.log));
     else skipped.push(r.skip);
   }
-
-  await resolveAlerts(results.filter((r) => r.log).map((r) => r.log));
 
   if (collected.length) {
     await logAudit(req, 'TAB_COLLECT', 'TabLog', '', `Collected ${collected.length} tablet${collected.length === 1 ? '' : 's'}: ${auditList(collected.map((l) => (byId.get(l.studentId) || {}).fullName || l.studentId))}`);
@@ -320,6 +300,7 @@ async function undo(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return notFound(res, 'Log not found');
   const action = (req.body || {}).action;
   if (action !== 'issue' && action !== 'collect') return badRequest(res, "action must be 'issue' or 'collect'");
+  if (refuseIfClosed(req, res, new Date())) return;
   const log = await TabLog.findById(req.params.id).lean();
   if (!log) return notFound(res, 'Log not found');
 
@@ -336,7 +317,6 @@ async function undo(req, res) {
     if (log.status !== 'ISSUED' || log.date !== today) return badRequest(res, msg);
     const r = await TabLog.deleteOne({ _id: log._id, status: 'ISSUED', date: today });
     if (r.deletedCount === 0) return badRequest(res, msg);
-    await resolveAlerts([log]);
     await logAudit(req, 'TAB_UNDO_ISSUE', 'TabLog', String(log._id), `Undid issue of tablet to ${who} (${log.date})`);
     return ok(res, { deleted: true });
   }
@@ -347,15 +327,12 @@ async function undo(req, res) {
   if (other) return badRequest(res, 'Student has another tablet out');
   const updated = await TabLog.findOneAndUpdate(
     { _id: log._id, status: 'COLLECTED', date: today },
-    // The tablet is out again: clear the alert state so the sweep re-alerts if it is still overdue
-    // (its earlier alert entry was removed when it was collected).
-    { $set: { status: 'ISSUED', collectedAt: null, collectedBy: null, alertedAt: null, alertClaim: null, alertClaimedAt: null } },
+    { $set: { status: 'ISSUED', collectedAt: null, collectedBy: null } },
     { new: true },
   ).lean();
   if (!updated) return badRequest(res, msg);
   await logAudit(req, 'TAB_UNDO_COLLECT', 'TabLog', String(log._id), `Undid collection of tablet from ${who} (${log.date})`);
-  const cutoffs = await cutoffMap([updated.campusId]);
-  return ok(res, logView(updated, cutoffs, now));
+  return ok(res, logView(updated));
 }
 
 // ---------------------------------------------------------------------------
@@ -412,17 +389,11 @@ async function studentTab(req, res) {
   if (!s) return notFound(res, 'Student not found');
   if (!canSeeBatch(req, s.batchId)) return forbidden(res, NOT_IN_SCOPE);
 
-  const batch = await Batch.findById(s.batchId).select('campusId').lean();
-  const [logs, cutoffs] = await Promise.all([
-    TabLog.find({ studentId: s._id }).sort({ date: -1, issuedAt: -1 }).limit(30).lean(),
-    cutoffMap([batch && batch.campusId]),
-  ]);
-  const now = new Date();
+  const logs = await TabLog.find({ studentId: s._id }).sort({ date: -1, issuedAt: -1 }).limit(30).lean();
   return ok(res, {
     isDayScholar: !!s.isDayScholar,
     noTablet: !!s.noTablet,
-    logs: logs.map((l) => logView(l, cutoffs, now)),
-    cutoffTime: (batch && batch.campusId && cutoffs.get(String(batch.campusId))) || DEFAULT_CUTOFF,
+    logs: logs.map(logView),
   });
 }
 
