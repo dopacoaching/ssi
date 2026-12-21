@@ -8,6 +8,7 @@ const { connectDB } = require('./utils/db');
 const { verifyToken } = require('./middleware/auth');
 const { blockLibrarian, requireLibraryAccess } = require('./middleware/libraryScope');
 const { errorHandler } = require('./middleware/errorHandler');
+const { requestTiming } = require('./utils/requestTiming'); // TEMPORARY: Active CPU per route
 
 const app = express();
 
@@ -23,6 +24,7 @@ if (!allowedOrigin) {
   throw new Error('CLIENT_URL must be set in production');
 }
 
+app.use(requestTiming); // TEMPORARY: logs CPU per request, see utils/requestTiming.js
 app.use(helmet());
 app.use(cors({ origin: allowedOrigin, credentials: true }));
 app.use(cookieParser());
