@@ -19,13 +19,12 @@ interface CampusForm {
   openingHours: string;
   shelfLocations: string[];
   categories: string[];
-  tabCutoffTime: string;
   principalUserId: string;
 }
 
 const emptyForm: CampusForm = {
   name: '', code: '', libraryName: '', receiptAddress: '', receiptPhone: '', openingHours: '',
-  shelfLocations: [], categories: [], tabCutoffTime: '21:00', principalUserId: '',
+  shelfLocations: [], categories: [], principalUserId: '',
 };
 
 interface RulesForm { loanDays: string; finePerDay: string; maxBooks: string; maxRenewals: string; fineBlockThreshold: string }
@@ -72,7 +71,7 @@ export default function Campuses() {
       name: c.name, code: c.code, libraryName: c.libraryName, receiptAddress: c.receiptAddress,
       receiptPhone: c.receiptPhone, openingHours: c.openingHours,
       shelfLocations: [...c.shelfLocations], categories: [...c.categories],
-      tabCutoffTime: c.tabCutoffTime || '21:00', principalUserId: c.principalUserId ?? '',
+      principalUserId: c.principalUserId ?? '',
     });
     setShowForm(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -227,13 +226,7 @@ export default function Campuses() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className={labelCls}>Tablet return cutoff (IST)</label>
-                <input type="time" required value={form.tabCutoffTime}
-                  onChange={(e) => setForm({ ...form, tabCutoffTime: e.target.value })} className={inputCls} />
-                <p className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">Tablets not collected by this time raise an alert.</p>
-              </div>
-              <div>
-                <label className={labelCls}>Principal (gets tablet alerts)</label>
+                <label className={labelCls}>Principal</label>
                 <select value={form.principalUserId} onChange={(e) => setForm({ ...form, principalUserId: e.target.value })} className={inputCls}>
                   <option value="">None</option>
                   {principalChoices.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
@@ -301,8 +294,7 @@ export default function Campuses() {
                       ))}
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-2.5">
-                  Tablet cutoff <span className="font-mono">{c.tabCutoffTime || '21:00'}</span>
-                  {c.principalName ? <> &middot; Principal: {c.principalName}</> : null}
+                  {c.principalName ? <>Principal: {c.principalName}</> : 'No principal set'}
                 </p>
                 <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
                   {c.shelfLocations.length} shelf location{c.shelfLocations.length === 1 ? '' : 's'} &middot; {c.categories.length} categor{c.categories.length === 1 ? 'y' : 'ies'}

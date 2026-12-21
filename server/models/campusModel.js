@@ -9,7 +9,7 @@ const shape = (c) => {
   const n = normalize(c);
   return {
     ...n, shelfLocations: n.shelfLocations || [], categories: n.categories || [],
-    tabCutoffTime: n.tabCutoffTime || '21:00', principalUserId: n.principalUserId || null,
+    principalUserId: n.principalUserId || null,
   };
 };
 

@@ -1,12 +1,12 @@
 import type { TabLogView, TabOverview, TabStudentRow } from '../hooks/useTabs';
 import { fmtReportDate } from './libraryExport';
 
-type Status = 'Collected' | 'Not returned' | 'Overdue' | 'Earlier tablet out' | 'Not issued' | 'Day scholar' | 'No tablet';
+type Status = 'Collected' | 'Not returned' | 'Earlier tablet out' | 'Not issued' | 'Day scholar' | 'No tablet';
 
 // Status on the report's own day. `category` is not used here: it reflects any tablet still out
 // now, which on a past date could be one issued on a later day.
 function statusOn(r: TabStudentRow, date: string): Status {
-  if (r.dayLog) return r.dayLog.status === 'COLLECTED' ? 'Collected' : r.dayLog.overdue ? 'Overdue' : 'Not returned';
+  if (r.dayLog) return r.dayLog.status === 'COLLECTED' ? 'Collected' : 'Not returned';
   if (r.openLog && r.openLog.date < date) return 'Earlier tablet out';
   if (r.isDayScholar) return 'Day scholar';
   if (r.noTablet) return 'No tablet';
@@ -39,9 +39,9 @@ export async function exportTabMonitoringPDF(data: TabOverview, { batchName, ver
   });
 
   const sections = [
-    ...data.scope.campuses.map((c) => ({ name: c.name, cutoff: c.tabCutoffTime, rows: data.students.filter((s) => s.campusId === c.id) })),
+    ...data.scope.campuses.map((c) => ({ name: c.name, rows: data.students.filter((s) => s.campusId === c.id) })),
     {
-      name: 'No campus', cutoff: '21:00',
+      name: 'No campus',
       rows: data.students.filter((s) => !data.scope.campuses.some((c) => c.id === s.campusId)),
     },
   ].filter((s) => s.rows.length > 0);
@@ -57,14 +57,13 @@ export async function exportTabMonitoringPDF(data: TabOverview, { batchName, ver
     doc.text(`Date: ${fmtReportDate(date)}`, 14, 24);
     doc.text(`Campus: ${section.name}`, 14, 29);
     doc.text(`Batch: ${batchName || 'All batches'}`, 14, 34);
-    doc.text(`Return cutoff: ${section.cutoff}`, 196, 24, { align: 'right' });
-    doc.text(`Generated: ${generated}`, 196, 29, { align: 'right' });
+    doc.text(`Generated: ${generated}`, 196, 24, { align: 'right' });
 
     const summary: [string, number][] = [
       ['Students', rows.length],
-      ['Issued', count('Collected', 'Not returned', 'Overdue')],
+      ['Issued', count('Collected', 'Not returned')],
       ['Collected', count('Collected')],
-      ['Not returned', count('Not returned', 'Overdue')],
+      ['Not returned', count('Not returned')],
       ['Earlier tablet out', count('Earlier tablet out')],
       ['Not issued', count('Not issued')],
       ['Day scholars', count('Day scholar')],
@@ -98,7 +97,7 @@ export async function exportTabMonitoringPDF(data: TabOverview, { batchName, ver
       alternateRowStyles: { fillColor: [248, 250, 252] },
       margin: { left: 14, right: 14, bottom: 18 },
       didParseCell: (c) => {
-        if (c.section === 'body' && c.column.index === 4 && (c.cell.raw === 'Overdue' || c.cell.raw === 'Earlier tablet out')) {
+        if (c.section === 'body' && c.column.index === 4 && (c.cell.raw === 'Not returned' || c.cell.raw === 'Earlier tablet out')) {
           c.cell.styles.textColor = [185, 28, 28];
           c.cell.styles.fontStyle = 'bold';
         }

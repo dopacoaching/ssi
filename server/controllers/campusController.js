@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const userModel = require('../models/userModel');
-const { isValidCutoff } = require('../services/tabService');
 const campusModel = require('../models/campusModel');
 const librarySettingsModel = require('../models/librarySettingsModel');
 const { Loan, Charge, StockCheck } = require('../models/schemas');
@@ -112,12 +111,6 @@ async function updateCampus(req, res) {
     if (typeof body.isActive !== 'boolean') return badRequest(res, 'isActive must be a boolean');
     data.isActive = body.isActive;
   }
-  if (body.tabCutoffTime !== undefined) {
-    if (!isValidCutoff(body.tabCutoffTime)) return badRequest(res, 'Tablet cutoff time must be HH:MM (24-hour)');
-    // 00:00 is the very start of the issue day: every tablet would be overdue the moment it is issued.
-    if (body.tabCutoffTime === '00:00') return badRequest(res, 'Tablet cutoff time must be later than 00:00');
-    data.tabCutoffTime = body.tabCutoffTime;
-  }
   if (body.principalUserId !== undefined) {
     if (body.principalUserId === null || body.principalUserId === '') {
       data.principalUserId = null;
@@ -172,9 +165,6 @@ async function updateCampus(req, res) {
   }
   if (data.isActive !== undefined && data.isActive !== existing.isActive) {
     changes.push(data.isActive ? 'reactivated' : 'deactivated');
-  }
-  if (data.tabCutoffTime !== undefined && data.tabCutoffTime !== existing.tabCutoffTime) {
-    changes.push(`tablet cutoff ${existing.tabCutoffTime} -> ${data.tabCutoffTime}`);
   }
   if (data.principalUserId !== undefined && String(data.principalUserId || '') !== String(existing.principalUserId || '')) {
     changes.push(`principal ${existing.principalUserId ? 'changed' : 'set'}${data.principalUserId ? ` to "${updated.principalName}"` : ' cleared'}`);

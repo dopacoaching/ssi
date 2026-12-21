@@ -47,7 +47,6 @@ export default function StudentTabletCard({ studentId }: { studentId: string }) 
           <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
             {data.isDayScholar ? 'Day scholar — no tablet' : data.noTablet ? 'No tablet' : 'Gets a tablet daily'}
           </p>
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Return cutoff {data.cutoffTime}</p>
         </div>
         <div className="flex flex-col">
           <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 min-h-[44px] cursor-pointer">
@@ -70,9 +69,7 @@ export default function StudentTabletCard({ studentId }: { studentId: string }) 
                 <span className="text-gray-500 dark:text-gray-400 truncate">
                   Out {fmt(l.issuedAt)}{l.collectedAt ? ` · In ${fmt(l.collectedAt)}` : ''}
                 </span>
-                {l.overdue
-                  ? <span className="text-[11px] font-bold bg-red-600 text-white px-2 py-0.5 rounded-full">Overdue</span>
-                  : <span className={`text-[11px] px-2 py-0.5 rounded-full ${l.status === 'COLLECTED' ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}`}>{l.status === 'COLLECTED' ? 'Returned' : 'Out'}</span>}
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${l.status === 'COLLECTED' ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}`}>{l.status === 'COLLECTED' ? 'Returned' : 'Out'}</span>
               </li>
             ))}
           </ul>

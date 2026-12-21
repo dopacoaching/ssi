@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../store';
 import toast from 'react-hot-toast';
 import Layout from '../../components/Layout';
 import EmptyState from '../../components/EmptyState';
@@ -23,6 +25,8 @@ const ghostBtn = 'border border-gray-300 dark:border-gray-600 text-gray-700 dark
 function istToday() {
   return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 }
+// Matches ENTRY_CLOSE_HOUR in server/services/tabService.js: teachers can't issue or collect from 11 PM IST.
+const istHour = () => new Date(Date.now() + 330 * 60000).getUTCHours();
 function fmtTime(iso: string | null | undefined) {
   if (!iso) return '';
   return new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
@@ -58,6 +62,10 @@ export default function TabTracker() {
   const dateParam = params.get('date') || '';
   const date = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && dateParam <= today ? dateParam : today;
   const readOnly = date !== today;
+  const isTeacher = useSelector((s: RootState) => s.auth.user?.role) === 'TEACHER';
+  // Re-checked every 30 s so the lock applies at 11 PM without a reload (the server enforces it too).
+  const [hour, setHour] = useState(istHour);
+  useEffect(() => { const t = setInterval(() => setHour(istHour()), 30000); return () => clearInterval(t); }, []);
 
   const [mode, setMode] = useState<Mode>('DIST');
   const [data, setData] = useState<TabOverview | null>(null);
@@ -72,6 +80,8 @@ export default function TabTracker() {
   const [reportOpen, setReportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const reqId = useRef(0);
+  const locked = !readOnly && isTeacher && (hour >= 23 || !!data?.entriesClosed);
+  const canEnter = !readOnly && !locked;
 
   function setParam(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -112,15 +122,6 @@ export default function TabTracker() {
   }, [rows, filter, q]);
 
   const nameOf = useMemo(() => new Map(rows.map((r) => [r.id, r.fullName])), [rows]);
-
-  const cutoffLabel = useMemo(() => {
-    if (!data) return '';
-    const batch = data.scope.batches.find((b) => b.id === batchId);
-    const campus = batch ? data.scope.campuses.find((c) => c.id === batch.campusId) : (data.scope.campuses.length === 1 ? data.scope.campuses[0] : null);
-    if (campus) return campus.tabCutoffTime;
-    const times = Array.from(new Set(data.scope.campuses.map((c) => c.tabCutoffTime)));
-    return times.length === 1 ? times[0] : times.length ? 'varies by campus' : '21:00';
-  }, [data, batchId]);
 
   const batchOptions = useMemo(() => {
     const list = data?.scope.batches ?? [];
@@ -217,7 +218,6 @@ export default function TabTracker() {
     { label: date === today ? 'Issued today' : 'Issued', value: data.counts.issued, tone: 'text-indigo-600 dark:text-indigo-400', f: 'ISSUED' as Filter },
     { label: date === today ? 'Collected today' : 'Collected', value: data.counts.collected, tone: 'text-emerald-600 dark:text-emerald-400', f: 'COLLECTED' as Filter },
     { label: 'Pending return', value: data.counts.pending, tone: 'text-amber-600 dark:text-amber-400', f: 'PENDING' as Filter },
-    { label: 'Overdue', value: data.counts.overdue, tone: data.counts.overdue > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500', f: 'PENDING' as Filter, danger: data.counts.overdue > 0 },
     { label: 'Day scholars / No tab', value: `${data.counts.dayScholars} / ${data.counts.noTab}`, tone: 'text-gray-700 dark:text-gray-200', f: 'OTHER' as Filter },
   ] : [];
 
@@ -229,7 +229,7 @@ export default function TabTracker() {
           <div>
             <h2 className="text-xl font-bold text-gray-800 dark:text-gray-100">Tab Tracker</h2>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              {fmtDay(date)}{readOnly ? ' (view only)' : ''}{cutoffLabel ? ` · Return cutoff ${cutoffLabel}` : ''}
+              {fmtDay(date)}{readOnly ? ' (view only)' : ''}
             </p>
           </div>
           <button type="button" disabled={!data} onClick={() => setReportOpen(true)} className={ghostBtn}>Monitoring report</button>
@@ -255,10 +255,10 @@ export default function TabTracker() {
 
         {/* Stat cards */}
         {data && (
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
             {cards.map((c, i) => (
               <button key={i} onClick={() => setParam('filter', c.f === 'ALL' ? '' : c.f)}
-                className={`text-left rounded-2xl border p-3 bg-white dark:bg-gray-800 ${c.danger ? 'border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20' : 'border-gray-200 dark:border-gray-700'}`}>
+                className={`text-left rounded-2xl border p-3 bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700`}>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500">{c.label}</p>
                 <p className={`text-2xl font-bold mt-1 ${c.tone}`}>{c.value}</p>
               </button>
@@ -267,7 +267,13 @@ export default function TabTracker() {
         )}
 
         {/* Mode toggle */}
-        {!readOnly && (
+        {locked && (
+          <div className="mb-4 rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-800 dark:text-amber-300" role="status">
+            Tablet entries are closed after 11 PM. An admin can still issue or collect if a change is needed.
+          </div>
+        )}
+
+        {canEnter && (
           <div className="grid grid-cols-2 gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-2xl mb-4" role="tablist" aria-label="Mode">
             {([['DIST', 'Distribution'], ['COLLECT', 'Collection']] as [Mode, string][]).map(([m, label]) => (
               <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
@@ -304,7 +310,7 @@ export default function TabTracker() {
         {/* Bulk action bar */}
         {!readOnly && data && (
           <div className="flex flex-wrap gap-2 mb-3">
-            {mode === 'DIST' ? (
+            {!canEnter ? null : mode === 'DIST' ? (
               <>
                 <button disabled={busy || selIds.length === 0} onClick={() => doIssue(selIds)} className={primaryBtn}>Issue selected ({selIds.length})</button>
                 <button disabled={busy || eligibleIssue.length === 0} onClick={() => setConfirm('issueAll')} className={ghostBtn}>Issue all eligible ({eligibleIssue.length})</button>
@@ -360,14 +366,13 @@ export default function TabTracker() {
         ) : (
           <ul className="space-y-2">
             {visible.map((r) => {
-              const overdue = !!r.openLog?.overdue;
               const log = r.openLog ?? r.dayLog;
-              const canUndoIssue = !readOnly && r.dayLog?.status === 'ISSUED' && r.dayLog.date === today;
-              const canUndoCollect = !readOnly && r.dayLog?.status === 'COLLECTED' && r.dayLog.date === today;
-              const showIssue = !readOnly && mode === 'DIST' && r.category === 'NOT_ISSUED';
-              const showCollect = !readOnly && mode === 'COLLECT' && !!r.openLog;
+              const canUndoIssue = canEnter && r.dayLog?.status === 'ISSUED' && r.dayLog.date === today;
+              const canUndoCollect = canEnter && r.dayLog?.status === 'COLLECTED' && r.dayLog.date === today;
+              const showIssue = canEnter && mode === 'DIST' && r.category === 'NOT_ISSUED';
+              const showCollect = canEnter && mode === 'COLLECT' && !!r.openLog;
               return (
-                <li key={r.id} className={`rounded-2xl border p-3 bg-white dark:bg-gray-800 ${overdue ? 'border-red-300 dark:border-red-700' : 'border-gray-200 dark:border-gray-700'}`}>
+                <li key={r.id} className="rounded-2xl border p-3 bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700">
                   <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
                     {!readOnly && (
                       <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)}
@@ -383,9 +388,8 @@ export default function TabTracker() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <Link to={`/students/${r.id}`} className="font-semibold text-sm text-gray-800 dark:text-gray-100 hover:underline">{r.fullName}</Link>
-                        {overdue && <span className="text-[11px] font-bold uppercase bg-red-600 text-white px-2 py-0.5 rounded-full">Overdue</span>}
                         {r.category === 'COLLECTED' && <span className="text-[11px] font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full">Collected</span>}
-                        {r.category === 'ISSUED' && !overdue && <span className="text-[11px] font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">Issued</span>}
+                        {r.category === 'ISSUED' && <span className="text-[11px] font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-full">Issued</span>}
                         {r.category === 'DAY_SCHOLAR' && <span className="text-[11px] font-medium bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 px-2 py-0.5 rounded-full">Day scholar</span>}
                         {r.category === 'NO_TAB' && <span className="text-[11px] font-medium bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 px-2 py-0.5 rounded-full">No tablet</span>}
                       </div>
@@ -393,7 +397,7 @@ export default function TabTracker() {
                         <span className="font-mono">{r.regNumber}</span> · {r.batchName}
                       </p>
                       {log && (
-                        <p className={`text-xs mt-0.5 ${overdue ? 'text-red-600 dark:text-red-400' : 'text-gray-400 dark:text-gray-500'}`}>
+                        <p className="text-xs mt-0.5 text-gray-400 dark:text-gray-500">
                           Issued {log.date !== date ? `${fmtDay(log.date)} ` : ''}{fmtTime(log.issuedAt)} by {log.issuedBy.name}
                           {log.collectedAt && <> · Collected {fmtTime(log.collectedAt)}{log.collectedBy ? ` by ${log.collectedBy.name}` : ''}</>}
                         </p>
@@ -413,7 +417,7 @@ export default function TabTracker() {
                         <button disabled={rowBusy === r.id} onClick={() => rowAction(r, 'issue')} className={`${primaryBtn} min-w-[92px]`}>Issue</button>
                       )}
                       {showCollect && (
-                        <button disabled={rowBusy === r.id} onClick={() => rowAction(r, 'collect')} className={`${primaryBtn} min-w-[92px] ${overdue ? '!bg-red-600 hover:!bg-red-700' : ''}`}>Collect</button>
+                        <button disabled={rowBusy === r.id} onClick={() => rowAction(r, 'collect')} className={`${primaryBtn} min-w-[92px]`}>Collect</button>
                       )}
                     </div>
                   </div>

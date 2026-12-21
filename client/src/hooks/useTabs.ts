@@ -7,13 +7,12 @@ export interface TabLogView {
   id: string; date: string; status: 'ISSUED' | 'COLLECTED';
   issuedAt: string; issuedBy: { id: string; name: string };
   collectedAt: string | null; collectedBy: { id: string; name: string } | null;
-  overdue: boolean; alertedAt: string | null;
   studentId?: string;
 }
 
 export interface TabStudentRow {
   id: string; fullName: string; regNumber: string; photo: string | null;
-  batchId: string; batchName: string; campusId: string | null; cutoffTime: string;
+  batchId: string; batchName: string; campusId: string | null;
   isDayScholar: boolean;
   noTablet: boolean;
   dayLog: TabLogView | null;
@@ -23,13 +22,15 @@ export interface TabStudentRow {
 
 export interface TabOverview {
   date: string; today: string;
+  /** True for a teacher from 11 PM IST: issue, collect and undo are refused. */
+  entriesClosed: boolean;
   scope: {
     batches: { id: string; name: string; campusId: string | null }[];
-    campuses: { id: string; name: string; code: string; tabCutoffTime: string }[];
+    campuses: { id: string; name: string; code: string }[];
   };
   counts: {
     total: number; eligible: number; issued: number; collected: number;
-    pending: number; overdue: number; dayScholars: number; noTab: number;
+    pending: number; dayScholars: number; noTab: number;
   };
   students: TabStudentRow[];
 }
@@ -45,7 +46,6 @@ export interface StudentTab {
   isDayScholar: boolean;
   noTablet: boolean;
   logs: TabLogView[];
-  cutoffTime: string;
 }
 
 // Matches MAX_IDS in server/controllers/tabController.js.

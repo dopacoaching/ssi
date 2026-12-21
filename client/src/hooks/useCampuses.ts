@@ -12,7 +12,6 @@ export interface Campus {
   shelfLocations: string[];
   categories: string[];
   isActive: boolean;
-  tabCutoffTime?: string;
   principalUserId?: string | null;
   principalName?: string | null;
   createdAt: string;
@@ -39,7 +38,6 @@ export interface CampusPayload {
   shelfLocations?: string[];
   categories?: string[];
   isActive?: boolean;
-  tabCutoffTime?: string;
   principalUserId?: string | null;
 }
 
