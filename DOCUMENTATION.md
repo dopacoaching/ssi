@@ -282,3 +282,18 @@ Admin only. Lists all teacher accounts with email, assigned batches, and active 
 | Weekly tests (per student) | Yes | Yes |
 | Monthly tests (per student) | Yes | Yes |
 | Full batch marks (Admin) | Three sheets: CE + Weekly + Monthly | Three tables in one document |
+
+---
+
+## Temporary: CPU per route (Dec 2026)
+
+To find which routes use the Vercel Active CPU (Hobby has no per-route view), every API request logs a
+`[timing] GET /api/... 200 cpu=12ms wall=80ms` line and adds to per-day, per-route totals in the
+`request_timings` collection (expire after 35 days). Report, from `server/`:
+
+```
+DATABASE_URL=mongodb://... node scripts/timing-report.js 7
+```
+
+Remove `server/utils/requestTiming.js`, `server/scripts/timing-report.js` and the two marked lines in
+`server/index.js` once the answer is known.
